@@ -37,3 +37,10 @@ version 6.504 (19.08.2002)
 - NVIDIA GeForce 7200 GS (G72, PCI 10DE:01Dx) probe after the Radeon 9200;
   hands BAR0/1/3 and the ToolTypes to picasso96/GeForce7200.chip, which
   repairs the PCI setup and POSTs the card itself. No DMA arena is required.
+
+7.604 (21.11.2026)
+- AMD Radeon HD 5450 (Evergreen/Cedar, PCI 1002:68E0-68FF) probe after the
+  GeForce; hands BAR0 (framebuffer), BAR2 (registers) and the ToolTypes to
+  picasso96/Evergreen.chip, which POSTs the card through its AtomBIOS.
+  Early DMA arena at the top of the 256 MB window, as for the GeForce.
+  Needs prometheus.library 4.7.

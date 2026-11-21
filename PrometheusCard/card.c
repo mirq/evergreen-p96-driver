@@ -239,6 +239,7 @@ BOOL InitCard(__REGA0(struct BoardInfo *bi), __REGA1(char **ToolTypes), __REGA6(
     BOOL planar_blits = TRUE;
     BOOL radeon = FALSE;
     BOOL geforce = FALSE;
+    BOOL evergreen = FALSE;
     char **toolTypesStart = HAS_TOOLTYPES ? ToolTypes : NULL;
     ULONG dma_size = 0;
     ULONG legacy_dma_size = 0;
@@ -321,6 +322,14 @@ BOOL InitCard(__REGA0(struct BoardInfo *bi), __REGA1(char **ToolTypes), __REGA6(
       geforce = found;
     }
 
+  /* AMD Radeon HD 5450 (Evergreen/Cedar); the chip parses its own ToolTypes */
+
+  if (!found)
+    {
+      found = InitEvergreen(cb, bi, toolTypesStart);
+      evergreen = found;
+    }
+
   if (found)
     {
       bi->BoardName = BOARD_NAME;
@@ -396,7 +405,7 @@ BOOL InitCard(__REGA0(struct BoardInfo *bi), __REGA1(char **ToolTypes), __REGA6(
               return FALSE;
             }
         }
-      else if (geforce && cb->cb_DMAArena)
+      else if ((geforce || evergreen) && cb->cb_DMAArena)
         {
           /* arena made before the monitor was loaded (AllocDMAMemory from
            * an earlier driver): keep it, Picasso96 ends below it */
@@ -406,7 +415,7 @@ BOOL InitCard(__REGA0(struct BoardInfo *bi), __REGA1(char **ToolTypes), __REGA6(
           if (arena >= base && arena < base + bi->MemorySize)
             bi->MemorySize = arena - base;
           cb->cb_DMAEarly = FALSE;
-          D(kprintf("prometheus.card: GeForce keeps DMA arena $%08lx\n",
+          D(kprintf("prometheus.card: GeForce/Evergreen keeps DMA arena $%08lx\n",
                     (LONG)arena));
         }
       else if (PrometheusBase->lib_Version >= 2 && !cb->cb_DMAArena)
@@ -416,6 +425,19 @@ BOOL InitCard(__REGA0(struct BoardInfo *bi), __REGA1(char **ToolTypes), __REGA6(
                 (APTR)((ULONG)bi->MemoryBase + bi->MemorySize -
                        legacy_dma_size), legacy_dma_size, TRUE))
             bi->MemorySize -= legacy_dma_size;
+        }
+      if (evergreen)
+        {
+          ULONG features = 0;
+          if (hw_sprite) features |= 1UL << 1;
+          if (hw_text) features |= 1UL << 2;
+          if (planar_blits) features |= 1UL << 5;
+          if (!InitEvergreenFeatures(bi, features))
+            {
+              FreeDMAMemoryArena(cb);
+              AbortEvergreen(cb, bi);
+              return FALSE;
+            }
         }
       if (geforce)
         {

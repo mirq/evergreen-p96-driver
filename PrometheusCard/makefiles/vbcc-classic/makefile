@@ -33,13 +33,16 @@ $(OBJDIR)card_radeon9200.o : card_radeon9200.c
 $(OBJDIR)card_geforce7200.o : card_geforce7200.c
 	$(CC) $(shell vbccprefs) -c -o $(OBJDIR)card_geforce7200.o card_geforce7200.c
 
+$(OBJDIR)card_evergreen.o : card_evergreen.c
+	$(CC) $(shell vbccprefs) -c -o $(OBJDIR)card_evergreen.o card_evergreen.c
+
 $(OBJDIR)dma.o : dma.c
 	$(CC) $(shell vbccprefs) -c -o $(OBJDIR)dma.o dma.c
 
 $(OBJDIR)vbcc_libinit.o : vbcc_libinit.c
 	$(CC) $(shell vbccprefs) -c -o $(OBJDIR)vbcc_libinit.o vbcc_libinit.c
 
-OBJS = $(OBJDIR)vbcc_libinit.o $(OBJDIR)dma.o $(OBJDIR)card_radeon9200.o $(OBJDIR)card_geforce7200.o $(OBJDIR)card_s3virge.o $(OBJDIR)card_3dlabspermedia2.o $(OBJDIR)card_3dfxvoodoo.o\
+OBJS = $(OBJDIR)vbcc_libinit.o $(OBJDIR)dma.o $(OBJDIR)card_radeon9200.o $(OBJDIR)card_geforce7200.o $(OBJDIR)card_evergreen.o $(OBJDIR)card_s3virge.o $(OBJDIR)card_3dlabspermedia2.o $(OBJDIR)card_3dfxvoodoo.o\
  $(OBJDIR)card.o
 
 $(EXE) : $(OBJS)
