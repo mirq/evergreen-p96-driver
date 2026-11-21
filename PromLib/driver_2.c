@@ -213,7 +213,7 @@ struct PciConfig
 #define BLOCK_CFGMEM   4
 
 #define VERSION  4
-#define REVISION 6
+#define REVISION 7
 
 #define CARD_NAME "Picasso96/Prometheus.card"
 
@@ -223,7 +223,7 @@ struct PciConfig
 #define __DBG__
 #endif
 
-char libid[]   = "\0$VER: prometheus.library 4.6 " __DBG__ "(21.11.2026)\r\n";
+char libid[]   = "\0$VER: prometheus.library 4.7 " __DBG__ "(21.11.2026)\r\n";
 char build[]   = "build date: " __DATE__ ", " __TIME__ "\n";
 char libname[] = "prometheus.library\0";
 
@@ -693,6 +693,33 @@ void QueryCard (struct PrometheusBase *pb, struct PCIBus *pcibus, volatile struc
       if(Class == 0x6 && SubClass == 0x4)
       {
 		Bridge = TRUE;
+        /* 4.7: a bridge's own register BARs (PLX PEX8112: BAR0, 64-bit)
+         * decode on the primary bus. Left unassigned they sit at PCI 0,
+         * under whatever graphics aperture is placed there. Size and place
+         * them like any bus-0 request. */
+        for (basereg = 0; basereg < 2; basereg++)
+        {
+          flag = 0;
+          CacheClearU();
+          conf->types.t1.pc_BaseRegs[basereg] = 0xFFFFFFFF;
+          CacheClearU();
+          memsize = swapl(conf->types.t1.pc_BaseRegs[basereg]);
+          if (memsize == 0xFFFFFFFF) memsize = 0;
+          if (!memsize || (memsize & 1)) continue;   /* memory BARs only */
+          if (((memsize >> 1) & 3) == 2 && basereg == 0) flag |= 1;
+          memsize = -(memsize & 0xFFFFFFF0);
+          D(kprintf("[QueryCard] bridge BAR%ld size 0x%08lx\n", (LONG)basereg, memsize));
+          pcinode->pn_TagList[tagindex].ti_Tag = PRM_MemorySize0 + basereg;
+          pcinode->pn_TagList[tagindex++].ti_Data = memsize;
+          pcinode->pn_TagList[tagindex].ti_Tag = PRM_MemoryAddr0 + basereg;
+          AddRequest (pb, pcibus, memsize, BLOCK_MEMORY, &pcinode->pn_TagList[tagindex++], &conf->types.t1.pc_BaseRegs[basereg], flag);
+          if (flag & 1)
+          {
+            basereg++;
+            conf->types.t1.pc_BaseRegs[basereg] = 0;
+            CacheClearU();
+          }
+        }
         CacheClearU();
         conf->types.t1.pc_ROM = 0xFEFFFFFF;
         CacheClearU();
@@ -958,6 +985,16 @@ static void WriteAddressesFS(struct PrometheusBase *pb, struct ConfigDev *cdev)
   {
     struct FsWin *w = &win[pbus->br_BusNr < FS_MAX_BUS ? pbus->br_BusNr : 0];
 
+    /* 4.7: bridge windows have 1 MB (memory) and 4 KB (I/O) granularity.
+     * Start and end a bus behind a bridge on those boundaries, so nothing
+     * on another bus lands inside its windows (4.6 put the RTL8139 and the
+     * SB Live inside the Radeon bridge's windows). */
+    if (pbus->br_BusNr > 0)
+    {
+      mem_top = FsAlign(mem_top, 0x00100000UL);
+      io_top = FsAlign(io_top, 0x1000);
+    }
+
     ForeachNode(&pbus->br_CardRequests, srq)
     {
       ULONG size = srq->sr_Size, a;
@@ -1031,6 +1068,12 @@ static void WriteAddressesFS(struct PrometheusBase *pb, struct ConfigDev *cdev)
       D(kprintf("[WriteAddressesFS] mem 0x%08lx size 0x%lx bus %ld%s\n", a, size,
                 (LONG)pbus->br_BusNr, (srq->sr_Flag & 2) ? " pref" : ""));
       CacheClearU();
+    }
+    if (pbus->br_BusNr > 0)
+    {
+      mem_top = FsAlign(mem_top, 0x00100000UL);
+      if (mem_top > FS_MEM_TOP) mem_top = FS_MEM_TOP;
+      io_top = FsAlign(io_top, 0x1000);
     }
   }
 
