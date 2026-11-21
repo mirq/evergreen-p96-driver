@@ -30,6 +30,7 @@ Needs prometheus.library 4.7 (included; fixes the bridge register BAR that
 | `docs/02-install.md` | installing, ToolTypes, tools, recovery |
 | `docs/03-3d-handoff.md` | what a 3D driver can rely on, the API |
 | `docs/04-endianness.md` | the big-endian pipeline, measured |
+| `docs/05-r200-translator.md` | r2eg: an R200 command stream on the HD 5450 (in progress) |
 | `Agents.md` | working rules for this repository |
 
 ## Building

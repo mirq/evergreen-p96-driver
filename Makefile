@@ -230,8 +230,25 @@ $(HOST_TEST): $(HOST_SOURCES) $(wildcard src/hw/*.h src/hw/atom/*.h host/*.h)
 	$(HOSTCC) $(HOST_CPPFLAGS) $(HOST_CFLAGS) -Wall -Wno-unused-parameter \
 		-Wno-sign-compare $(HOST_SOURCES) -o $@
 
-test: $(HOST_TEST)
+# The R200-to-Evergreen translator (src/r2eg) against frame dumps of
+# RadeonGL's simulator scenes (host/r2eg/fixtures, unpacked into the build)
+R2EG_SOURCES := src/r2eg/r2eg_r200.c
+R2EG_TEST := $(BUILD)/host/test_r2eg
+R2EG_FIXTURES := $(wildcard host/r2eg/fixtures/*.r2d.gz)
+R2EG_UNPACKED := $(patsubst host/r2eg/fixtures/%.gz,$(BUILD)/host/r2eg/%,$(R2EG_FIXTURES))
+
+$(BUILD)/host/r2eg/%: host/r2eg/fixtures/%.gz
+	@mkdir -p $(dir $@)
+	gzip -dc $< > $@
+
+$(R2EG_TEST): $(R2EG_SOURCES) host/r2eg/test_r2eg.c $(wildcard src/r2eg/*.h)
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -Isrc/hw -Isrc/r2eg $(HOST_CFLAGS) -Wall -Wextra \
+		$(R2EG_SOURCES) host/r2eg/test_r2eg.c -o $@
+
+test: $(HOST_TEST) $(R2EG_TEST) $(R2EG_UNPACKED)
 	$(HOST_TEST) roms/cedar.rom
+	$(R2EG_TEST) $(BUILD)/host/r2eg
 
 dist: all promlib
 	rm -rf $(BUILD)/dist
