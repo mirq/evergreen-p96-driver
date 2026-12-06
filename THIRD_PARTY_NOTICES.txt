@@ -10,11 +10,17 @@ definitions, golden register tables, memory-controller, command-processor and
 display programming sequences (evergreen.c, evergreend.h, evergreen_reg.h,
 atombios_crtc.c, atombios_encoders.c, radeon_atombios.c, radeon_bios.c,
 r600_reg.h, r500_reg.h, evergreen_blit_shaders.h).
+The experimental UVD tool (`tools/eguvd.c`) also uses clock, firmware startup,
+ring, and message sequences from evergreen.c, radeon_uvd.c, uvd_v2_2.c,
+and uvd_v1_0.c, and register definitions from r600d.h, rv770d.h and
+evergreend.h.
 
 Copyright 2008 Advanced Micro Devices, Inc.
 Copyright 2008 Red Hat Inc.
 Copyright 2009 Jerome Glisse.
 Copyright 2010 Advanced Micro Devices, Inc.
+Copyright 2011 Advanced Micro Devices, Inc. (all rights reserved).
+Copyright 2013 Advanced Micro Devices, Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a
 copy of this software and associated documentation files (the "Software"),

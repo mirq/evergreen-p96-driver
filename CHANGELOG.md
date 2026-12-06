@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- prometheus.library 4.8 checks all buses and bridge windows when allocating
+  PCI address space, avoiding overlap between PPC RAM and Radeon VRAM.
+- Added `eguvd`, an optional diagnostic for Cedar's video decoder.
+
 ## 1.1 (22.11.2026)
 
 - Evergreen.chip 1.1: planar-to-chunky blits (BlitPlanar2Chunky,

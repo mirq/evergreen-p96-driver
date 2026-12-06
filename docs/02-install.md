@@ -16,7 +16,7 @@ Execute Install                  ; installs to SYS:
 Execute Install TARGET=RAM:t/    ; trial run into another directory (must exist)
 ```
 
-Install copies `Libs/prometheus.library` (4.7),
+Install copies `Libs/prometheus.library` (4.8),
 `Libs/Picasso96/Prometheus.card` (7.604) and
 `Libs/Picasso96/Evergreen.chip`, keeping the files it replaces as
 `.previous`. It never changes your startup files; a minimal startup needs,
@@ -32,7 +32,7 @@ EndCLI >NIL:
 Then pick a mode in `Prefs/ScreenMode` (the board's modes are `0x50xxxxxx`,
 named by your Picasso96 settings file).
 
-prometheus.library configures the PCI bus when it is first opened. 4.7 is
+prometheus.library configures the PCI bus when it is first opened. At least 4.7 is
 required: 4.6 leaves the card's PCIe bridge register BAR at PCI address 0,
 under the framebuffer, and the driver refuses to start then.
 
