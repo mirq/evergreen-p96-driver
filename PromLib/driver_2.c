@@ -213,7 +213,7 @@ struct PciConfig
 #define BLOCK_CFGMEM   4
 
 #define VERSION  4
-#define REVISION 7
+#define REVISION 8
 
 #define CARD_NAME "Picasso96/Prometheus.card"
 
@@ -223,7 +223,7 @@ struct PciConfig
 #define __DBG__
 #endif
 
-char libid[]   = "\0$VER: prometheus.library 4.7 " __DBG__ "(21.11.2026)\r\n";
+char libid[]   = "\0$VER: prometheus.library 4.8 " __DBG__ "(23.11.2026)\r\n";
 char build[]   = "build date: " __DATE__ ", " __TIME__ "\n";
 char libname[] = "prometheus.library\0";
 
@@ -2698,6 +2698,49 @@ APTR GetVirtualAddress( REG(a6, struct PrometheusBase *pb), REG(d0, APTR addr))
     }
 }
 
+/*--------------------------------------------------------------------------*/
+/* PciSpaceFree() (4.8): is the CPU range [a, a+size) clear of every memory */
+/* request on every bus and of every bridge's memory and prefetchable       */
+/* window? Bridge windows hold PCI addresses: CPU = board base + PCI.       */
+/*--------------------------------------------------------------------------*/
+
+static BOOL PciSpaceFree(struct PrometheusBase *pb, ULONG a, ULONG size)
+{
+  struct PCIBus *pbus;
+  struct SpaceReq *srq;
+  ULONG base = (ULONG)pb->pb_BaseAddr;
+
+  ForeachNode(&pb->pb_Busses, pbus)
+  {
+    ForeachNode(&pbus->br_CardRequests, srq)
+    {
+      ULONG lo;
+
+      if (srq->sr_Type == BLOCK_INOUT || !srq->sr_Tag || !srq->sr_Size) continue;
+      lo = srq->sr_Tag->ti_Data;
+      if (!lo) continue;
+      if (a < lo + srq->sr_Size && lo < a + size) return FALSE;
+    }
+
+    if (pbus->br_BusNr > 0 && pbus->br_ConfigBase)
+    {
+      volatile UBYTE *cfg = (volatile UBYTE *)pbus->br_ConfigBase;
+      ULONG off;
+
+      for (off = 0x20; off <= 0x24; off += 4)   /* memory, prefetchable */
+      {
+        ULONG r = swapl(*(volatile ULONG *)(cfg + off));
+        ULONG lo = (r & 0xFFF0UL) << 16;
+        ULONG hi = (r & 0xFFF00000UL) + 0x00100000UL;   /* exclusive */
+
+        if (hi <= lo) continue;                          /* window off */
+        if (a < base + hi && base + lo < a + size) return FALSE;
+      }
+    }
+  }
+  return TRUE;
+}
+
 /****** prometheus.library/Prm_AllocPCIAddressSpace ******************************
 *
 *   NAME
@@ -2763,7 +2806,8 @@ APTR AllocPCIAddressSpace( REG(a6, struct PrometheusBase *pb), REG(a0, PCIBoard 
 
     if ((!(memsizetagPtr->ti_Data)) && (!(memaddrtagPtr->ti_Data)))
     {
-        memLower = (ULONG)pb->pb_BaseAddr;
+        ULONG base = (ULONG)pb->pb_BaseAddr;
+
         curpciBus = (struct PCIBus*)pb->pb_Busses.lh_Head;
 
         while (nxtpciBus = (struct PCIBus*)curpciBus->br_Node.ln_Succ)
@@ -2772,33 +2816,26 @@ APTR AllocPCIAddressSpace( REG(a6, struct PrometheusBase *pb), REG(a0, PCIBoard 
             curpciBus = nxtpciBus;
         }
 
-        cursrq = (struct SpaceReq*)curpciBus->br_CardRequests.lh_Head;
-
-        while (nxtsrq = (struct SpaceReq*)cursrq->sr_Node.ln_Succ)
+        /*
+         * 4.8: the first size-aligned range that is free on EVERY bus. Up to
+         * 4.7 only the caller's bus was checked, so a card behind a bridge
+         * did not count: with a Radeon HD 5450 behind its PEX8112 (VRAM at
+         * the board's first 256 MB) a Harrier PPC card got that same range
+         * for its RAM window, and powerpc.library's memory test wrote into
+         * the screen.
+         */
+        for (memLower = FsAlign(base, size);
+             (memLower >= base) &&
+             (memLower <= base + FS_PCI_ADDR_CONFIG0) &&
+             (memLower + size <= base + 0x20000000);
+             memLower += size)
         {
-            if (cursrq->sr_Type == BLOCK_INOUT)
-            {
-                cursrq = nxtsrq;
-            }
-            else if (((memLower <= cursrq->sr_Tag->ti_Data) && (cursrq->sr_Tag->ti_Data < (memLower + size))) ||
-                    ((cursrq->sr_Tag->ti_Data <= memLower) && (memLower < (cursrq->sr_Tag->ti_Data + cursrq->sr_Size))))
-            {
-                memLower = memLower + cursrq->sr_Size;
-                if (memLower & ~(-size))
-                {
-                    memLower = ((memLower + size) & (-size));
-                }
-                cursrq = (struct SpaceReq*)curpciBus->br_CardRequests.lh_Head;
-            }
-            else
-            {
-                cursrq = nxtsrq;
-            }
-            if ((memLower > ((ULONG)pb->pb_BaseAddr) + FS_PCI_ADDR_CONFIG0) || (memLower + size > ((ULONG)pb->pb_BaseAddr) + 0x20000000))
-            {
-                memLower = 0;
-                break;
-            }
+            if (PciSpaceFree(pb, memLower, size)) break;
+        }
+        if ((memLower < base) || (memLower > base + FS_PCI_ADDR_CONFIG0) ||
+            (memLower + size > base + 0x20000000) || (memLower + size < memLower))
+        {
+            memLower = 0;
         }
         if (memLower)
         {
