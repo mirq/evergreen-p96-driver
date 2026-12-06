@@ -11,7 +11,7 @@ Rules for anyone (human or agent) changing this repository.
   owns them; give the user the exact lines instead.
 - No writes to the Amiga system partition during development. Everything runs
   from `PI0:evg/` (the Pi share); use transient assigns, which a reboot removes.
-- prometheus.library 4.7 (submodule branch `evergreen`) is required: 4.6 leaves
+- prometheus.library 4.7 or later (submodule branch `evergreen`) is required: 4.6 leaves
   the bridge's register BAR under the framebuffer. `eg_pci_check()` refuses to
   touch the card otherwise.
 - Never access CPU `0x5FC00000-0x5FFFFFFF` as memory (FireStorm config/I-O).
@@ -49,7 +49,7 @@ Rules for anyone (human or agent) changing this repository.
 - Run on the Amiga: `python3 tools/amiga.py run "PI0:evg/C/<tool> ..."`.
   Works when the `amiga` MCP server is disconnected.
 - After a reboot: `Assign LIBS: PI0:evg/Libs SYS:Libs` before anything opens
-  prometheus.library, so 4.7 configures the bus.
+  prometheus.library, so the bundled library configures the bus.
 - `rtg.library` cannot expunge a driver: each chip iteration needs a reboot.
 - Commit in small steps; update `docs/` in the same commit. Push only when asked.
 

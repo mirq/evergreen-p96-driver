@@ -19,7 +19,7 @@ Zorro III PCI bridge, developed and tested on an A4000 with a 68060.
   loads, as with the Radeon 9200 and GeForce 7200 drivers.
 - A small 3D hand-off API for a MiniGL/OpenGL driver (`docs/03-3d-handoff.md`).
 
-Needs prometheus.library 4.7 (included; fixes the bridge register BAR that
+Needs prometheus.library 4.7 or later (4.8 included; fixes the bridge register BAR that
 4.6 left under the framebuffer) and Prometheus.card 7.604 (included).
 
 ## Documentation
@@ -35,10 +35,17 @@ Needs prometheus.library 4.7 (included; fixes the bridge register BAR that
 
 ## Building
 
+Clone with `git clone --recurse-submodules https://github.com/mirq/evergreen-p96-driver.git`.
+The pinned Prometheus sources are on this repository's `evergreen` branch.
+
 `make` (m68k-amigaos-gcc 6.5.0b, path in `CROSS`), `make test` (host tests),
 `make package`. The CP microcode comes from linux-firmware
 (`FIRMWARE=/lib/firmware/radeon` by default); AMD's licence allows binary
 redistribution only, so it is not in this repository.
+
+`make build/tools/eguvd` builds the experimental UVD bring-up tool. It
+expects `CYPRESS_uvd.bin` from linux-firmware at runtime and is built
+separately from the release tools.
 
 ## Licence
 

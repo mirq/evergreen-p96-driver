@@ -16,7 +16,7 @@ Execute Install                  ; installs to SYS:
 Execute Install TARGET=RAM:t/    ; trial run into another directory (must exist)
 ```
 
-Install copies `Libs/prometheus.library` (4.7),
+Install copies `Libs/prometheus.library` (4.8),
 `Libs/Picasso96/Prometheus.card` (7.604) and
 `Libs/Picasso96/Evergreen.chip`, keeping the files it replaces as
 `.previous`. It never changes your startup files; a minimal startup needs,
@@ -32,7 +32,7 @@ EndCLI >NIL:
 Then pick a mode in `Prefs/ScreenMode` (the board's modes are `0x50xxxxxx`,
 named by your Picasso96 settings file).
 
-prometheus.library configures the PCI bus when it is first opened. 4.7 is
+prometheus.library configures the PCI bus when it is first opened. At least 4.7 is
 required: 4.6 leaves the card's PCIe bridge register BAR at PCI address 0,
 under the framebuffer, and the driver refuses to start then.
 
@@ -61,6 +61,9 @@ Shell windows so the Workbench can move.
 | `PCFORMATS=YES` | no | little-endian pixel formats (R5G6B5PC, R5G5B5PC, B8G8R8A8) instead of the native big-endian ones |
 | `ACCEL=NO` | on | no engine acceleration |
 | `SMALLFILL=<bytes>` | 0 | fills smaller than this stay in software |
+| `PLANAR=NO` | on | planar-to-chunky blits stay in software |
+| `TEXT=NO` | on | template (text) blits stay in software |
+| `SYNC=YES` | no | every engine operation completes before returning (diagnostics) |
 | `RESERVEVRAM=<MB>` | 0 | VRAM kept from Picasso96 for a 3D driver |
 | `HWSPRITE=NO` | on | software mouse pointer (Prometheus.card ToolType) |
 | `DMASIZE=<KB>` | | Prometheus.card: DMA memory for other PCI cards |

@@ -153,6 +153,11 @@ $(BUILD)/tools/egprobe: tools/egprobe.c
 	@mkdir -p $(dir $@)
 	$(CC) -std=gnu99 -O2 -Wall -m68020-60 -noixemul $(PROM_INC) $< -lamiga -o $@
 
+# Experimental UVD bring-up tool; build explicitly, outside the release.
+$(BUILD)/tools/eguvd: tools/eguvd.c include/evergreen3d.h
+	@mkdir -p $(dir $@)
+	$(CC) $(TOOL_CPPFLAGS) $(TOOL_CFLAGS) -Wall -Wextra -Werror $< $(TOOL_LDLIBS) -o $@
+
 $(BUILD)/tools/p96screen: tools/p96screen.c include/libraries/Picasso96.h
 	@mkdir -p $(dir $@)
 	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror -m68020-60 -noixemul \
@@ -173,8 +178,7 @@ $(BUILD)/tools/wbmode: tools/wbmode.c
 	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror -m68020-60 -noixemul \
 		-Iinclude $< -lamiga -o $@
 
-# prometheus.library 4.7 (Prometheus/PromLib): GCC build, tested through
-# the transient LIBS: overlay.
+# prometheus.library (Prometheus/PromLib): GCC build for the LIBS: overlay.
 PROMLIB_TARGET := $(BUILD)/prometheus.library
 PROMLIB_CFLAGS := -IPrometheus/PromLib/gcc -IPrometheus/PromLib/include \
 	-IPrometheus/PromLib -IPrometheus/PrometheusCard -O2 -m68020-60 \
@@ -267,7 +271,7 @@ deploy: dist
 # Release archive: Install script, chip + card + library, monitor icon,
 # diagnostic tools and documentation (always the release build).
 PACKAGE_NAME := Evergreen
-PACKAGE_VERSION := 1.0
+PACKAGE_VERSION := 1.1
 PACKAGE_DIR := build/package/$(PACKAGE_NAME)
 
 package:
