@@ -18,6 +18,7 @@ import json
 import os
 import shlex
 import subprocess
+import time
 import sys
 
 PI = "mirek@a314.local"  # same host the amiga MCP proxy uses
@@ -61,22 +62,29 @@ def amiga_size(path):
 
 
 def install(local):
-    """Execute Install, then make sure SYS: holds this build: right after a
-    deploy PI0: has served the previous file (2026-12-18), so a mismatch is
-    copied once more straight from PI0:evg before giving up."""
-    res = call("amiga_run", {"command": "Execute Install", "cwd": "PI0:evg", "timeout": 60}, timeout=120)
-    if "error" in res or res.get("rc"):
-        print(res.get("output", "") + res.get("error", ""))
-        return 20
-    bad = 0
-    for dest, rel in INSTALLED.items():
-        want = os.path.getsize(os.path.join(local, rel))
-        if amiga_size(dest) != want:
-            call("amiga_run", {"command": "Copy PI0:evg/%s TO %s CLONE" % (rel, dest), "timeout": 30})
-        got = amiga_size(dest)
-        print("%-40s %s (%d bytes)" % (dest, "ok" if got == want else "WRONG, has %d" % got, want))
-        bad += got != want
-    return 20 if bad else 0
+    """Execute Install onto SYS: from a fresh directory on PI0:, then check
+    the SYS: copies by size. PI0: served stale contents for files overwritten
+    under the same name (2026-12-18, three builds in a row), so every install
+    reads from a new name, which is removed afterwards."""
+    stage = ".install-%d" % int(time.time())
+    deploy(local, stage)
+    try:
+        res = call("amiga_run", {"command": "Execute Install", "cwd": "PI0:" + stage,
+                                 "timeout": 60}, timeout=120)
+        if "error" in res or res.get("rc"):
+            print(res.get("output", "") + res.get("error", ""))
+            return 20
+        bad = 0
+        for dest, rel in INSTALLED.items():
+            want = os.path.getsize(os.path.join(local, rel))
+            got = amiga_size(dest)
+            print("%-40s %s (%d bytes)" % (dest, "ok" if got == want else "WRONG, has %d" % got, want))
+            bad += got != want
+        if bad:
+            print("INSTALL FAILED: SYS: does not hold this build")
+        return 20 if bad else 0
+    finally:
+        subprocess.run(SSH + ["rm -rf %s" % shlex.quote("%s/%s" % (SHARE, stage))])
 
 
 def main():

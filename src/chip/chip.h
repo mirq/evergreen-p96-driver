@@ -59,13 +59,17 @@ enum {
     EG_HW_BLITC, EG_SW_BLITC, EG_HW_TEMPLATE, EG_SW_TEMPLATE,
     EG_HW_PATTERN, EG_SW_PATTERN, EG_HW_LINE, EG_SW_LINE,
     EG_HW_PLANAR, EG_SW_PLANAR, EG_BLIT_BUSY, EG_BLIT_SURF, EG_BLIT_DRAW,
-    EG_STAT_COUNT
+    EG_WAITBLITTER, EG_IDLE_FREE, EG_IDLE_WORK, EG_STAT_COUNT
 };
 #define EG_STAT_NAMES { "hwfill", "swfill", "hwinv", "swinv", "hwblit", "swblit", \
     "hwblitc", "swblitc", "hwtmpl", "swtmpl", "hwpat", "swpat", "hwline", "swline", \
-    "hwplanar", "swplanar", "blitbusy", "blitsurf", "blitdraw" }
-#define EG_STAT_VERSION 1
+    "hwplanar", "swplanar", "blitbusy", "blitsurf", "blitdraw", "waitblit", "idlefree", "idlework" }
+#define EG_STAT_VERSION 3
 #define EG_STAT(board, k) do { if (board) (board)->Stat[k]++; } while (0)
+
+/* E-clock time per section (tools/egstats PROFILE), off unless EG_PROFILE */
+enum { EG_T_FILLHOOK, EG_T_DRAWFILL, EG_T_IDLE, EG_T_TAKE, EG_T_COUNT };
+#define EG_T_NAMES { "fillhook", "drawfill", "idle", "take" }
 
 /* Per-board state; bi->ChipData[0] holds the pointer (P96 callbacks get no
  * chip base in A6). */
@@ -100,6 +104,8 @@ struct EgBoard {
     UBYTE CursorReady, CursorVisible, Pad2[2];
     ULONG StatVersion;      /* EG_STAT_VERSION: tools/egstats checks it */
     ULONG Stat[EG_STAT_COUNT];
+    ULONG Time[EG_T_COUNT];  /* E-clock ticks (low 32 bits) */
+    struct Device *TimerBase;
     UBYTE *PlanarBuf;       /* Fast RAM copy of planar rows (chip RAM reads are slow) */
     ULONG PlanarBufSize;
     BOOL ASM (*FreeCardMemDefault)(__REGA0(struct BoardInfo *), __REGA1(APTR));

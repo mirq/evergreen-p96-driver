@@ -160,6 +160,7 @@ static volatile ULONG *Stream(struct EgDraw *d, ULONG bytes, ULONG *gpu)
 
     if (pos + bytes > d->StreamSize) {
         /* wrap: everything that read the old contents must be done */
+        d->Wraps++;
         eg_cp_idle(d->Cp);
         pos = 0;
         d->StreamGen++;
@@ -192,11 +193,9 @@ static BOOL Place(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
         *base = d->Hw->VramGpuBase + (a & ~255UL);
         *xoff = (a & 255UL) / s->Bpp;
         *yoff = 0;
-        *rows = (ULONG)y + (ULONG)h;
-        /* round the surface height up so small changes keep the cache */
-        *rows = (*rows + 255UL) & ~255UL;
-        if (*rows > 8192)
-            *rows = 8192;
+        /* the whole surface: one height per surface keeps the render target
+         * cached (a height per rectangle re-emitted it on most calls) */
+        *rows = s->Height > 8192 ? 8192 : s->Height;
         return TRUE;
     }
     a = s->Offset + (ULONG)y * s->BytesPerRow + (ULONG)x * s->Bpp;
@@ -322,6 +321,14 @@ static void Shaders(struct EgDraw *d, UBYTE pipe)
     d->Pipe = pipe;
 }
 
+#ifdef EG_PROFILE
+#define PT(d) ((d)->Clock ? (d)->Clock((d)->ClockArg) : 0)
+#define PADD(d, k, t0) do { ULONG t1_ = PT(d); (d)->Prof[k] += t1_ - (t0); (t0) = t1_; } while (0)
+#else
+#define PT(d) 0
+#define PADD(d, k, t0) do { (void)(t0); } while (0)
+#endif
+
 static void Finish(struct EgDraw *d, ULONG vbGpu, ULONG vbBytes, ULONG vtxSize)
 {
     struct radeon_accel_state *st = (struct radeon_accel_state *)d->State;
@@ -330,8 +337,16 @@ static void Finish(struct EgDraw *d, ULONG vbGpu, ULONG vbBytes, ULONG vtxSize)
     st->vbo.vb_offset = vbGpu + vbBytes;
     st->dst_size = 0;           /* colour buffer flush deferred */
     st->dst_obj.domain = RADEON_GEM_DOMAIN_VRAM;
-    evergreen_finish_op(Info(d), (int)vtxSize);
-    eg_cp_commit(d->Cp);
+    {
+        ULONG t = PT(d);
+        evergreen_finish_op(Info(d), (int)vtxSize);
+        PADD(d, 2, t);
+        eg_cp_fence_emit(d->Cp);     /* WaitBlitter reads it (eg_cp_sync) */
+        PADD(d, 3, t);
+        eg_cp_commit(d->Cp);
+        PADD(d, 4, t);
+        PADD(d, 5, t);
+    }
     d->CbDirty = 1;
     d->Ops++;
 }
@@ -373,9 +388,12 @@ BOOL eg_draw_fill(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
     LONG yoff;
     volatile ULONG *v;
 
+    ULONG pt;
+
     if (!d->Ready || d->Cp->Dead ||
         !Place(d, s, x, y, w, h, &base, &xoff, &yoff, &pitch, &rows))
         return FALSE;
+    pt = PT(d);
     Begin(d);
     Shaders(d, 1);
     Target(d, base, pitch, rows, s->Bpp, rop3);
@@ -419,10 +437,12 @@ BOOL eg_draw_fill(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
         d->ConstBpp = s->Bpp;
         d->ConstGen = d->StreamGen;
     }
+    PADD(d, 0, pt);
     v = Stream(d, 24, &vgpu);
     v[0] = I2F((LONG)(xoff + x));     v[1] = I2F(y + yoff);
     v[2] = I2F((LONG)(xoff + x));     v[3] = I2F(y + yoff + h);
     v[4] = I2F((LONG)(xoff + x + w)); v[5] = I2F(y + yoff + h);
+    PADD(d, 1, pt);
     Finish(d, vgpu, 24, 8);
     return !d->Cp->Dead;
 }

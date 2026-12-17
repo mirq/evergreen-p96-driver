@@ -28,6 +28,13 @@ struct EgCp {
     UBYTE Dead;
     UWORD Pad;
     ULONG Timeouts;
+    ULONG Waits;            /* 100 us sleeps for ring space (GPU behind) */
+    ULONG Dwords;           /* dwords committed */
+    ULONG Idles;            /* eg_cp_idle calls */
+    ULONG IdleWaits;        /* 100 us sleeps waiting for a fence */
+    ULONG FenceWptr;        /* Wptr right after the last fence packets */
+    UBYTE Fenced;           /* the last commit ended with a fence */
+    UBYTE FencePad[3];
 };
 
 /* GPU engine set-up for Cedar (Linux evergreen_gpu_init) */
@@ -59,6 +66,8 @@ static __inline__ void eg_cp_out(struct EgCp *cp, ULONG v)
 void eg_cp_commit(struct EgCp *cp);
 /* Emit a fence after all previous work; returns its sequence number */
 ULONG eg_cp_fence(struct EgCp *cp);
+ULONG eg_cp_fence_emit(struct EgCp *cp);
+BOOL eg_cp_sync(struct EgCp *cp);
 BOOL eg_cp_fence_done(struct EgCp *cp, ULONG seq);
 /* Wait for a fence (bounded); FALSE on timeout */
 BOOL eg_cp_wait(struct EgCp *cp, ULONG seq);

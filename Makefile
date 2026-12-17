@@ -108,6 +108,11 @@ HOST_CFLAGS := -std=gnu99 -O1 -g -DEG_HOST \
 	-fsanitize=address,undefined -fno-omit-frame-pointer
 HOST_CPPFLAGS := -Isrc/hw -Isrc/hw/atom -Isrc/hw/xati -Ihost
 
+# PROFILE=1: E-clock section timers in the chip (egstats shows them)
+ifeq ($(PROFILE),1)
+CHIP_CPPFLAGS += -DEG_PROFILE
+endif
+
 ifeq ($(DEBUG),1)
 CHIP_CPPFLAGS += -DDEBUG
 endif
@@ -288,7 +293,8 @@ package:
 	@ls -1 build/$(PACKAGE_NAME)-$(PACKAGE_VERSION).*
 
 -include $(CHIP_OBJECTS:.o=.d) $(TOOL_HW_OBJECTS:.o=.d) \
-	$(TOOL_COMMON_OBJECTS:.o=.d) $(CARD_OBJECTS:.o=.d)
+	$(TOOL_COMMON_OBJECTS:.o=.d) $(CARD_OBJECTS:.o=.d) \
+	$(addsuffix .d,$(TOOL_BINARIES))
 
 clean:
 	rm -rf build build-debug

@@ -29,6 +29,7 @@ struct EgDraw {
     ULONG TempOff, TempSize;/* GPU-only temporary surface */
     ULONG Ops;
     ULONG Overlaps;     /* copies that went through the temp surface */
+    ULONG Wraps;        /* stream area wrapped (waits for the engine) */
     UBYTE Ready;
     UBYTE Pipe;             /* 0 unknown, 1 solid, 2 copy */
     UBYTE CbDirty;          /* colour buffer written since the last flush */
@@ -43,6 +44,11 @@ struct EgDraw {
     ULONG MonoEndian;       /* SQ_TEX ENDIAN_SWAP for 1-bit textures */
     ULONG ExpGpu, ExpFg, ExpBg, ExpGen;  /* expand constants bound now (ExpGpu 0: none) */
     UBYTE ExpBpp, ExpTransp, Pad4[2];
+    /* EG_PROFILE: section times of eg_draw_fill (state, vertices,
+     * finish_op, fence, commit, empty), clock set by the chip */
+    ULONG (*Clock)(void *arg);
+    void *ClockArg;
+    ULONG Prof[6];
     UBYTE InfoMem[64];
     UBYTE StateMem[160];
 };

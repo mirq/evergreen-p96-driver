@@ -242,6 +242,7 @@ BOOL eg_cp_begin(struct EgCp *cp, ULONG n)
             cp->Timeouts++;
             return FALSE;
         }
+        cp->Waits++;
         eg_delay(cp->Hw, 100);
     }
 }
@@ -252,6 +253,7 @@ void eg_cp_commit(struct EgCp *cp)
 
     if (cp->Wptr == cp->Committed)
         return;
+    cp->Fenced = cp->Wptr == cp->FenceWptr;
     /* pad to 16 dwords with type-2 NOPs, like radeon_ring_commit */
     while (cp->Wptr & 15)
         eg_cp_out(cp, EG_PACKET2);
@@ -261,6 +263,7 @@ void eg_cp_commit(struct EgCp *cp)
     eg_fast_wr32(hw, HDP_MEM_FLUSH, 1);
     eg_fast_wr32(hw, CP_RB_WPTR, cp->Wptr);
     (void)eg_fast_rd32(hw, CP_RB_WPTR);
+    cp->Dwords += (cp->Wptr - cp->Committed) & (cp->RingDw - 1);
     cp->Committed = cp->Wptr;
 }
 
@@ -277,7 +280,10 @@ void eg_cp_set_context(struct EgCp *cp, ULONG reg, ULONG n)
     eg_cp_out(cp, (reg - PACKET3_SET_CONTEXT_REG_START) >> 2);
 }
 
-ULONG eg_cp_fence(struct EgCp *cp)
+/* Fence packets without a commit: an operation puts its fence into the same
+ * commit as its own packets (a separate commit costs another padded block
+ * and two bridge round trips), so WaitBlitter only has to read the fence. */
+ULONG eg_cp_fence_emit(struct EgCp *cp)
 {
     if (!eg_cp_begin(cp, 16))
         return cp->Seq;
@@ -296,8 +302,15 @@ ULONG eg_cp_fence(struct EgCp *cp)
     eg_cp_out(cp, DATA_SEL(1) | INT_SEL(0));
     eg_cp_out(cp, cp->Seq);
     eg_cp_out(cp, 0);
-    eg_cp_commit(cp);
+    cp->FenceWptr = cp->Wptr;
     return cp->Seq;
+}
+
+ULONG eg_cp_fence(struct EgCp *cp)
+{
+    ULONG seq = eg_cp_fence_emit(cp);
+    eg_cp_commit(cp);
+    return seq;
 }
 
 BOOL eg_cp_fence_done(struct EgCp *cp, ULONG seq)
@@ -309,7 +322,7 @@ BOOL eg_cp_fence_done(struct EgCp *cp, ULONG seq)
 
 BOOL eg_cp_wait(struct EgCp *cp, ULONG seq)
 {
-    ULONG tries = 0, lastR = 0xffffffffUL;
+    ULONG tries = 0, lastR = 0xffffffffUL, spins = 0;
 
     for (;;) {
         ULONG r;
@@ -323,6 +336,13 @@ BOOL eg_cp_wait(struct EgCp *cp, ULONG seq)
         }
         if (cp->Dead)
             return FALSE;
+        /* a 2D operation finishes within tens of microseconds: poll the
+         * fence (each read ~2.3 us over the bridges) for ~0.5 ms before
+         * falling back to 100 us sleeps */
+        if (spins < 200) {
+            ++spins;
+            continue;
+        }
         r = ReadPtr(cp);
         if (r != lastR) {
             lastR = r;
@@ -337,12 +357,23 @@ BOOL eg_cp_wait(struct EgCp *cp, ULONG seq)
             cp->Dead = 1;
             return FALSE;
         }
+        cp->IdleWaits++;
         eg_delay(cp->Hw, 100);
     }
 }
 
+/* Everything committed has completed: with a fence at the end of the last
+ * commit that is one fence read, otherwise a new fence. */
+BOOL eg_cp_sync(struct EgCp *cp)
+{
+    if (cp->Fenced && cp->Committed == cp->Wptr)
+        return eg_cp_wait(cp, cp->Seq);
+    return eg_cp_idle(cp);
+}
+
 BOOL eg_cp_idle(struct EgCp *cp)
 {
+    cp->Idles++;
     return eg_cp_wait(cp, eg_cp_fence(cp));
 }
 

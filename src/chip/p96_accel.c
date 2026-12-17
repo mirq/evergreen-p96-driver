@@ -16,6 +16,27 @@
 #include "eg_layout.h"
 #include "eg_post.h"
 #include "eg_regs.h"
+#include <devices/timer.h>
+#include <exec/execbase.h>
+
+#ifdef EG_PROFILE
+static __inline__ ULONG Clock(struct EgBoard *board)
+{
+    struct Device *TimerBase = board->TimerBase;
+    struct EClockVal v;
+    if (!TimerBase)
+        return 0;
+    __asm__ volatile ("move.l a6,-(sp)\n\tmove.l %1,a6\n\tmove.l %2,a0\n\tjsr -60(a6)\n\tmove.l (sp)+,a6"
+                      : "=m"(v) : "r"(TimerBase), "r"(&v) : "d0", "d1", "a0", "a1", "cc", "memory");
+    return v.ev_lo;
+}
+static ULONG DrawClock(void *arg) { return Clock((struct EgBoard *)arg); }
+#define PROF_BEGIN(board) ULONG prof0 = (board) ? Clock(board) : 0
+#define PROF_END(board, k) do { if (board) (board)->Time[k] += Clock(board) - prof0; } while (0)
+#else
+#define PROF_BEGIN(board) do { } while (0)
+#define PROF_END(board, k) do { } while (0)
+#endif
 
 static BOOL Surface(struct BoardInfo *bi, struct RenderInfo *ri,
                     RGBFTYPE format, struct EgSurf *s)
@@ -77,14 +98,21 @@ void EgIdle(struct EgBoard *board)
 {
     struct ExecBase *SysBase = *(struct ExecBase **)4UL;
 
-    if (!board || !board->AccelPending)
+    if (!board)
         return;
+    if (!board->AccelPending) {
+        EG_STAT(board, EG_IDLE_FREE);
+        return;
+    }
+    EG_STAT(board, EG_IDLE_WORK);
     if (AttemptSemaphore(&board->EngineLock)) {
-        if (!eg_cp_idle(&board->Cp)) {
+        PROF_BEGIN(board);
+        if (!eg_cp_sync(&board->Cp)) {
             eg_log(&board->Hw, "evergreen: engine timeout, acceleration off\n");
             board->AccelReady = 0;
         }
         board->AccelPending = 0;
+        PROF_END(board, EG_T_IDLE);
         ReleaseSemaphore(&board->EngineLock);
     } else {
         /* a 3D client owns the ring: poll for idle without touching it */
@@ -114,16 +142,29 @@ static void ASM EgFillRect(__REGA0(struct BoardInfo *bi),
 {
     struct EgBoard *board = EgGetBoard(bi);
     struct EgSurf s;
+    PROF_BEGIN(board);
+    BOOL took;
 
-    if (Take(bi, board)) {
-        if (Surface(bi, ri, format, &s) && (mask == 0xff || s.Bpp != 1) &&
-            !Small(board, w, h, s.Bpp) &&
-            eg_draw_fill(&board->Draw, &s, x, y, w, h, pen, 0xCC)) {
+    {
+        PROF_BEGIN(board);
+        took = Take(bi, board);
+        PROF_END(board, EG_T_TAKE);
+    }
+    if (took) {
+        BOOL ok = Surface(bi, ri, format, &s) && (mask == 0xff || s.Bpp != 1) &&
+                  !Small(board, w, h, s.Bpp);
+        if (ok) {
+            PROF_BEGIN(board);
+            ok = eg_draw_fill(&board->Draw, &s, x, y, w, h, pen, 0xCC);
+            PROF_END(board, EG_T_DRAWFILL);
+        }
+        if (ok) {
             board->AccelPending = 1;
             EG_STAT(board, EG_HW_FILL);
             if (board->InSoftware || board->Opt.Sync)
                 EgIdle(board);
             Give(bi, board);
+            PROF_END(board, EG_T_FILLHOOK);
             return;
         }
         Give(bi, board);
@@ -652,6 +693,7 @@ static void ASM EgBlitPlanar2Direct(__REGA0(struct BoardInfo *bi),
 
 static void ASM EgWaitBlitter(__REGA0(struct BoardInfo *bi))
 {
+    EG_STAT(EgGetBoard(bi), EG_WAITBLITTER);
     EgIdle(EgGetBoard(bi));
 }
 
@@ -682,6 +724,17 @@ BOOL EgInitAcceleration(struct BoardInfo *bi)
     }
     board->AccelReady = 1;
     board->AccelPending = 0;
+    {
+        struct ExecBase *SysBase = bi->ExecBase;
+        Forbid();
+        board->TimerBase = (struct Device *)FindName(&SysBase->DeviceList,
+                                                     (CONST_STRPTR)"timer.device");
+        Permit();
+#ifdef EG_PROFILE
+        board->Draw.Clock = DrawClock;
+        board->Draw.ClockArg = board;
+#endif
+    }
     if (!board->PlanarBuf) {
         struct ExecBase *SysBase = bi->ExecBase;
         board->PlanarBufSize = 65536;

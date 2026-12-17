@@ -16,18 +16,23 @@
 #include <graphics/gfxmacros.h>
 #include <graphics/displayinfo.h>
 #include <intuition/screens.h>
+#include <devices/timer.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/graphics.h>
 #include <proto/intuition.h>
+#include <proto/timer.h>
 
 #include "chip.h"
+#include "eg_layout.h"
+#include "eg_regs.h"
 
 struct IntuitionBase *IntuitionBase;
 struct GfxBase *GfxBase;
+struct Device *TimerBase;
 
 static struct EgBoard *Board;
-static ULONG Last[EG_STAT_COUNT], LastOps, LastOverlaps;
+static ULONG Last[EG_STAT_COUNT], LastOps, LastOverlaps, LastWaits, LastDwords, LastIdles, LastIdleWaits;
 
 static const char *const StatNames[EG_STAT_COUNT] = EG_STAT_NAMES;
 
@@ -41,8 +46,34 @@ static void PrintStats(const char *tag, BOOL delta)
             printf(" %s=%lu", StatNames[k], (unsigned long)v);
         Last[k] = Board->Stat[k];
     }
+    for (k = 0; k < EG_T_COUNT; ++k) {
+        static const char *const tn[EG_T_COUNT] = EG_T_NAMES;
+        static ULONG lastT[EG_T_COUNT];
+        ULONG v = Board->Time[k] - (delta ? lastT[k] : 0);
+        if (v)
+            printf(" t%s=%lums", tn[k], (unsigned long)(v / 709));
+        lastT[k] = Board->Time[k];
+    }
+    for (k = 0; k < 6; ++k) {
+        static const char *const pn[6] = { "state", "vtx", "finish", "fence", "commit", "empty" };
+        static ULONG lastP[6];
+        ULONG v = Board->Draw.Prof[k] - (delta ? lastP[k] : 0);
+        if (v)
+            printf(" p%s=%lums", pn[k], (unsigned long)(v / 709));
+        lastP[k] = Board->Draw.Prof[k];
+    }
     printf(" ops=%lu overlaps=%lu\n", (unsigned long)(Board->Draw.Ops - (delta ? LastOps : 0)),
            (unsigned long)(Board->Draw.Overlaps - (delta ? LastOverlaps : 0)));
+    printf("%14s waits=%lu dwords=%lu idles=%lu idlewaits=%lu\n", "",
+           (unsigned long)(Board->Cp.Waits - (delta ? LastWaits : 0)),
+           (unsigned long)(Board->Cp.Dwords - (delta ? LastDwords : 0)),
+           (unsigned long)(Board->Cp.Idles - (delta ? LastIdles : 0)),
+           (unsigned long)(Board->Cp.IdleWaits - (delta ? LastIdleWaits : 0)));
+    printf("%14s wraps=%lu\n", "", (unsigned long)Board->Draw.Wraps);
+    LastIdles = Board->Cp.Idles;
+    LastIdleWaits = Board->Cp.IdleWaits;
+    LastWaits = Board->Cp.Waits;
+    LastDwords = Board->Cp.Dwords;
     LastOps = Board->Draw.Ops;
     LastOverlaps = Board->Draw.Overlaps;
 }
@@ -57,10 +88,10 @@ static ULONG Ticks(void)
 static UWORD Pattern[8] = { 0xf0f0, 0xf0f0, 0xf0f0, 0xf0f0,
                             0x0f0f, 0x0f0f, 0x0f0f, 0x0f0f };
 
-enum { T_FILL, T_FILLPAT, T_PIXEL, T_LINE, T_LINEHV, T_SCROLLX, T_SCROLLY,
+enum { T_NOP, T_PIXELSAME, T_FILL1PEN, T_FILLTINY, T_FILL, T_FILLPAT, T_PIXEL, T_LINE, T_LINEHV, T_SCROLLX, T_SCROLLY,
        T_TEXT, T_BLIT, T_COUNT };
 static const char *const TestNames[T_COUNT] = {
-    "RectFill", "RectFillPat", "WritePixel", "Draw", "DrawHorVer",
+    "(empty loop)", "WritePixel1pen", "RectFill1pen", "RectFill4x4", "RectFill", "RectFillPat", "WritePixel", "Draw", "DrawHorVer",
     "ScrollRasterX", "ScrollRasterY", "Text", "BltBitMap" };
 
 static ULONG Rnd = 12345;
@@ -70,6 +101,14 @@ static void Op(struct RastPort *rp, int t)
 {
     WORD x = (WORD)R(800), y = (WORD)R(600);
     switch (t) {
+    case T_NOP:
+        break;
+    case T_PIXELSAME:
+        WritePixel(rp, x, y); break;
+    case T_FILL1PEN:
+        RectFill(rp, x, y, x + R(200), y + R(150)); break;
+    case T_FILLTINY:
+        RectFill(rp, x, y, x + 3, y + 3); break;
     case T_FILL:
         SetAPen(rp, R(256)); RectFill(rp, x, y, x + R(200), y + R(150)); break;
     case T_FILLPAT:
@@ -115,18 +154,21 @@ static void Bench(ULONG secs, ULONG depth)
     }
     printf("1024x768x%lu mode %08lx, %lu s per test\n", (unsigned long)depth,
            (unsigned long)id, (unsigned long)secs);
+    SetTaskPri(FindTask(NULL), 5);   /* tfdbgd polls at 0 */
     PrintStats("before", FALSE);
     for (t = 0; t < T_COUNT; ++t) {
         ULONG n = 0, t0 = Ticks(), end = t0 + secs * 50UL, now;
         do {
             int k;
-            for (k = 0; k < 16; ++k)
+            for (k = 0; k < 256; ++k)
                 Op(&s->RastPort, t);
-            n += 16;
-            /* a CPU read waits for the engine, so queued work is counted */
-            ReadPixel(&s->RastPort, 0, 0);
+            n += 256;   /* DateStamp costs ~0.5 ms */
             now = Ticks();
         } while (now < end && !(SetSignal(0, 0) & SIGBREAKF_CTRL_C));
+        /* a CPU read waits for the engine, so queued work is counted; it
+         * costs ~4 ms, so once per test, not per batch */
+        ReadPixel(&s->RastPort, 0, 0);
+        now = Ticks();
         printf("%-14s %7lu op/s  ", TestNames[t],
                (unsigned long)(n * 50UL / (now - t0 ? now - t0 : 1)));
         PrintStats("", TRUE);
@@ -136,16 +178,165 @@ static void Bench(ULONG secs, ULONG depth)
     CloseScreen(s);
 }
 
+
+/* BUS: raw costs of what an engine operation is made of, with the driver's
+ * own data (its ring, its draw state) under its engine lock. */
+static ULONG EFreq;
+/* nanoseconds per item */
+static unsigned long Ns(struct EClockVal *a, struct EClockVal *b, ULONG items)
+{
+    unsigned long long t0 = ((unsigned long long)a->ev_hi << 32) | a->ev_lo;
+    unsigned long long t1 = ((unsigned long long)b->ev_hi << 32) | b->ev_lo;
+    return (unsigned long)((t1 - t0) * 1000000000ULL / EFreq / items);
+}
+
+static void Bus(void)
+{
+    struct EgHw *hw = &Board->Hw;
+    volatile ULONG *vram = (volatile ULONG *)(hw->Vram + Board->PrivOffset + EG_PRIV_UPLOAD);
+    struct EgSurf s = { Board->PrivOffset + EG_PRIV_UPLOAD, 512, 256, 256, 2, {0} };
+    struct EClockVal a, b;
+    volatile ULONG sink = 0;
+    ULONG i, n;
+
+    if (!Board->AccelReady) {
+        printf("acceleration is off\n");
+        return;
+    }
+    ObtainSemaphore(&Board->EngineLock);
+    eg_cp_idle(&Board->Cp);
+    EFreq = ReadEClock(&a);
+    for (i = 0; i < 16384; ++i)
+        vram[i] = i;
+    ReadEClock(&b);
+    printf("VRAM write        %7lu ns/long\n", Ns(&a, &b, 16384));
+    ReadEClock(&a);
+    for (i = 0; i < 4096; ++i)
+        sink += vram[i];
+    ReadEClock(&b);
+    printf("VRAM read         %7lu ns/long\n", Ns(&a, &b, 4096));
+    ReadEClock(&a);
+    for (i = 0; i < 4096; ++i)
+        sink += eg_fast_rd32(hw, GRBM_STATUS);
+    ReadEClock(&b);
+    printf("register read     %7lu ns\n", Ns(&a, &b, 4096));
+    ReadEClock(&a);
+    for (i = 0; i < 1000; ++i)
+        eg_cp_idle(&Board->Cp);
+    ReadEClock(&b);
+    printf("idle (no work)    %7lu ns\n", Ns(&a, &b, 1000));
+    for (n = 0; n < 2; ++n) {
+        ULONG d0 = Board->Cp.Dwords;
+        ReadEClock(&a);
+        for (i = 0; i < 1000; ++i) {
+            eg_draw_fill(&Board->Draw, &s, (WORD)(i & 63), 0, 4, 4, n ? i : 0x1234, 0xCC);
+            if (n)
+                eg_cp_idle(&Board->Cp);
+        }
+        eg_cp_idle(&Board->Cp);
+        ReadEClock(&b);
+        printf("4x4 fill %s %7lu ns, %lu dwords\n",
+               n ? "+idle, new pen" : "queued, one pen",
+               Ns(&a, &b, 1000), (unsigned long)((Board->Cp.Dwords - d0) / 1000));
+    }
+    ReleaseSemaphore(&Board->EngineLock);
+    (void)sink;
+}
+
+/* STUB: rtg.library's own cost per call: the same RectFill / BltBitMap /
+ * Text with the board's hook replaced by an empty function */
+static void EmptyHook(void) { }
+
+static ULONG Rate(struct Screen *sc, int t)
+{
+    ULONG n = 0, t0 = Ticks(), now;
+    do {
+        int k;
+        for (k = 0; k < 256; ++k)
+            Op(&sc->RastPort, t);
+        n += 256;
+        now = Ticks();
+    } while (now < t0 + 50);
+    WaitBlit();
+    now = Ticks();
+    return n * 50UL / (now - t0);
+}
+
+static void Stub(void)
+{
+    struct BoardInfo *bi = ((struct EgChipBase *)Board->Base)->BoardInfo;
+    ULONG id = BestModeID(BIDTAG_NominalWidth, 1024, BIDTAG_NominalHeight, 768,
+                          BIDTAG_Depth, 16, TAG_DONE);
+    struct Screen *sc = OpenScreenTags(NULL, SA_DisplayID, id, SA_Width, 1024,
+                                       SA_Height, 768, SA_Depth, 16, SA_Quiet, TRUE,
+                                       SA_ShowTitle, FALSE, TAG_DONE);
+    static const int tests[] = { T_FILLTINY, T_FILL1PEN, T_TEXT, T_BLIT };
+    unsigned i;
+
+    if (!sc)
+        return;
+    SetTaskPri(FindTask(NULL), 5);
+    for (i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
+        APTR *hook = tests[i] == T_TEXT ? (APTR *)&bi->BlitTemplate :
+                     tests[i] == T_BLIT ? (APTR *)&bi->BlitRectNoMaskComplete :
+                                          (APTR *)&bi->FillRect;
+        APTR old = *hook;
+        ULONG real = Rate(sc, tests[i]), empty;
+        Forbid();
+        *hook = (APTR)EmptyHook;
+        Permit();
+        empty = Rate(sc, tests[i]);
+        Forbid();
+        *hook = old;
+        Permit();
+        printf("%-14s real %6lu op/s, empty hook %6lu op/s\n", TestNames[tests[i]],
+               (unsigned long)real, (unsigned long)empty);
+    }
+    CloseScreen(sc);
+}
+
+/* DUMP: the ring dwords one graphics.library RectFill produces (twice: the
+ * second shows what stays when the state is cached) */
+static void Dump(void)
+{
+    ULONG id = BestModeID(BIDTAG_NominalWidth, 1024, BIDTAG_NominalHeight, 768,
+                          BIDTAG_Depth, 16, TAG_DONE);
+    struct Screen *s = OpenScreenTags(NULL, SA_DisplayID, id, SA_Width, 1024,
+                                      SA_Height, 768, SA_Depth, 16, SA_Quiet, TRUE,
+                                      SA_ShowTitle, FALSE, TAG_DONE);
+    int pass;
+
+    if (!s) {
+        printf("cannot open the screen\n");
+        return;
+    }
+    SetAPen(&s->RastPort, 3);
+    RectFill(&s->RastPort, 0, 0, 63, 63);
+    WaitBlit();
+    for (pass = 0; pass < 2; ++pass) {
+        ULONG w0 = Board->Cp.Wptr, w1, i, mask = Board->Cp.RingDw - 1;
+        RectFill(&s->RastPort, 10 + pass, 10, 13 + pass, 13);
+        w1 = Board->Cp.Wptr;
+        printf("pass %d: %lu dwords\n", pass, (unsigned long)((w1 - w0) & mask));
+        for (i = w0; i != w1; i = (i + 1) & mask)
+            printf("%08lx%s", (unsigned long)Board->Cp.Ring[i],
+                   ((i - w0 + 1) & 7) ? " " : "\n");
+        printf("\n");
+    }
+    CloseScreen(s);
+}
+
 int main(void)
 {
-    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N";
-    LONG args[4] = { 0 };
+    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N,BUS/S,DUMP/S,STUB/S";
+    LONG args[7] = { 0 };
+    struct timerequest tr;
     struct RDArgs *rd = ReadArgs((CONST_STRPTR)tmpl, args, NULL);
     struct Library *chip;
     int rc = RETURN_FAIL;
 
     if (!rd) {
-        printf("usage: egstats [RESET] [BENCH] [SECS=n] [DEPTH=8|16|32]\n");
+        printf("usage: egstats [RESET] [BENCH] [SECS=n] [DEPTH=8|16|32] [BUS]\n");
         return RETURN_FAIL;
     }
     IntuitionBase = (struct IntuitionBase *)OpenLibrary((CONST_STRPTR)"intuition.library", 39);
@@ -162,7 +353,16 @@ int main(void)
                (unsigned long)Board->StatVersion, EG_STAT_VERSION);
         goto done;
     }
-    if (args[1])
+    memset(&tr, 0, sizeof(tr));
+    if (OpenDevice((CONST_STRPTR)"timer.device", UNIT_ECLOCK, (struct IORequest *)&tr, 0) == 0)
+        TimerBase = tr.tr_node.io_Device;
+    if (args[6])
+        Stub();
+    else if (args[5])
+        Dump();
+    else if (args[4] && TimerBase)
+        Bus();
+    else if (args[1])
         Bench(args[2] ? *(ULONG *)args[2] : 2UL, args[3] ? *(ULONG *)args[3] : 16UL);
     else
         PrintStats("total", FALSE);
@@ -173,6 +373,8 @@ int main(void)
     }
     rc = RETURN_OK;
 done:
+    if (TimerBase)
+        CloseDevice((struct IORequest *)&tr);
     if (chip)
         CloseLibrary(chip);
     if (GfxBase)
