@@ -530,6 +530,7 @@ BOOL eg_draw_copy(struct EgDraw *d, const struct EgSurf *src, WORD sx, WORD sy,
         ULONG tbase = d->Hw->VramGpuBase + d->TempOff;
         if (tp * (ULONG)h * src->Bpp > d->TempSize)
             return FALSE;
+        d->Overlaps++;
         if (!CopyOnce(d, sb, (LONG)(sxo + sx), sy + syo, sp, sr, tbase, 0, 0, tp,
                       ((ULONG)h + 255) & ~255UL, w, h, src->Bpp, 0xCC))
             return FALSE;

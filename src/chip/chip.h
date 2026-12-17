@@ -51,6 +51,22 @@ struct EgOptions {
     UBYTE Pad[3];
 };
 
+/* Per-hook counters (tools/egstats): Hw = engine, Sw = rtg.library's
+ * routine; Busy/Surf/Draw = why a blit went to software (engine taken by a
+ * 3D client, surface not on the card, engine refused the rectangle). */
+enum {
+    EG_HW_FILL, EG_SW_FILL, EG_HW_INVERT, EG_SW_INVERT, EG_HW_BLIT, EG_SW_BLIT,
+    EG_HW_BLITC, EG_SW_BLITC, EG_HW_TEMPLATE, EG_SW_TEMPLATE,
+    EG_HW_PATTERN, EG_SW_PATTERN, EG_HW_LINE, EG_SW_LINE,
+    EG_HW_PLANAR, EG_SW_PLANAR, EG_BLIT_BUSY, EG_BLIT_SURF, EG_BLIT_DRAW,
+    EG_STAT_COUNT
+};
+#define EG_STAT_NAMES { "hwfill", "swfill", "hwinv", "swinv", "hwblit", "swblit", \
+    "hwblitc", "swblitc", "hwtmpl", "swtmpl", "hwpat", "swpat", "hwline", "swline", \
+    "hwplanar", "swplanar", "blitbusy", "blitsurf", "blitdraw" }
+#define EG_STAT_VERSION 1
+#define EG_STAT(board, k) do { if (board) (board)->Stat[k]++; } while (0)
+
 /* Per-board state; bi->ChipData[0] holds the pointer (P96 callbacks get no
  * chip base in A6). */
 struct EgBoard {
@@ -82,7 +98,8 @@ struct EgBoard {
     ULONG CursorOffset;
     ULONG CursorColors[3];
     UBYTE CursorReady, CursorVisible, Pad2[2];
-    ULONG HwFills, SwFills, HwBlits, SwBlits, HwPlanar, SwPlanar, HwTemplates, SwTemplates;
+    ULONG StatVersion;      /* EG_STAT_VERSION: tools/egstats checks it */
+    ULONG Stat[EG_STAT_COUNT];
     UBYTE *PlanarBuf;       /* Fast RAM copy of planar rows (chip RAM reads are slow) */
     ULONG PlanarBufSize;
     BOOL ASM (*FreeCardMemDefault)(__REGA0(struct BoardInfo *), __REGA1(APTR));

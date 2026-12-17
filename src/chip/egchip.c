@@ -295,6 +295,7 @@ BOOL InitChip(__REGA0(struct BoardInfo *bi), __REGA6(struct EgChipBase *base))
         return FALSE;
     }
     bi->ChipData[0] = (ULONG)board;
+    board->StatVersion = EG_STAT_VERSION;
     base->BoardInfo = bi;
     board->Base = base;
     board->Format = ~0UL;

@@ -120,7 +120,7 @@ static void ASM EgFillRect(__REGA0(struct BoardInfo *bi),
             !Small(board, w, h, s.Bpp) &&
             eg_draw_fill(&board->Draw, &s, x, y, w, h, pen, 0xCC)) {
             board->AccelPending = 1;
-            board->HwFills++;
+            EG_STAT(board, EG_HW_FILL);
             if (board->InSoftware || board->Opt.Sync)
                 EgIdle(board);
             Give(bi, board);
@@ -129,8 +129,7 @@ static void ASM EgFillRect(__REGA0(struct BoardInfo *bi),
         Give(bi, board);
     }
     EgIdle(board);
-    if (board)
-        board->SwFills++;
+    EG_STAT(board, EG_SW_FILL);
     bi->FillRectDefault(bi, ri, x, y, w, h, pen, mask, format);
 }
 
@@ -146,7 +145,7 @@ static void ASM EgInvertRect(__REGA0(struct BoardInfo *bi),
         if (Surface(bi, ri, format, &s) && (mask == 0xff || s.Bpp != 1) &&
             eg_draw_fill(&board->Draw, &s, x, y, w, h, 0, 0x55)) {
             board->AccelPending = 1;
-            board->HwFills++;
+            EG_STAT(board, EG_HW_INVERT);
             if (board->InSoftware || board->Opt.Sync)
                 EgIdle(board);
             Give(bi, board);
@@ -155,6 +154,7 @@ static void ASM EgInvertRect(__REGA0(struct BoardInfo *bi),
         Give(bi, board);
     }
     EgIdle(board);
+    EG_STAT(board, EG_SW_INVERT);
     bi->InvertRectDefault(bi, ri, x, y, w, h, mask, format);
 }
 
@@ -168,20 +168,22 @@ static void ASM EgBlitRect(__REGA0(struct BoardInfo *bi),
     struct EgSurf s;
 
     if (Take(bi, board)) {
-        if (Surface(bi, ri, format, &s) && (mask == 0xff || s.Bpp != 1) &&
-            eg_draw_copy(&board->Draw, &s, sx, sy, &s, dx, dy, w, h, 0xCC)) {
+        if (!Surface(bi, ri, format, &s) || (mask != 0xff && s.Bpp == 1))
+            EG_STAT(board, EG_BLIT_SURF);
+        else if (eg_draw_copy(&board->Draw, &s, sx, sy, &s, dx, dy, w, h, 0xCC)) {
             board->AccelPending = 1;
-            board->HwBlits++;
+            EG_STAT(board, EG_HW_BLIT);
             if (board->InSoftware || board->Opt.Sync)
                 EgIdle(board);
             Give(bi, board);
             return;
-        }
+        } else
+            EG_STAT(board, EG_BLIT_DRAW);
         Give(bi, board);
-    }
+    } else
+        EG_STAT(board, EG_BLIT_BUSY);
     EgIdle(board);
-    if (board)
-        board->SwBlits++;
+    EG_STAT(board, EG_SW_BLIT);
     bi->BlitRectDefault(bi, ri, sx, sy, dx, dy, w, h, mask, format);
 }
 
@@ -202,7 +204,7 @@ static void ASM EgBlitRectNoMaskComplete(__REGA0(struct BoardInfo *bi),
             eg_draw_copy(&board->Draw, &src, sx, sy, &dst, dx, dy, w, h,
                          eg_minterm_rop3(opCode))) {
             board->AccelPending = 1;
-            board->HwBlits++;
+            EG_STAT(board, EG_HW_BLITC);
             if (board->InSoftware || board->Opt.Sync)
                 EgIdle(board);
             Give(bi, board);
@@ -211,8 +213,7 @@ static void ASM EgBlitRectNoMaskComplete(__REGA0(struct BoardInfo *bi),
         Give(bi, board);
     }
     EgIdle(board);
-    if (board)
-        board->SwBlits++;
+    EG_STAT(board, EG_SW_BLITC);
     bi->BlitRectNoMaskCompleteDefault(bi, sri, dri, sx, sy, dx, dy, w, h,
                                       opCode, format);
 }
@@ -303,7 +304,7 @@ static void ASM EgBlitTemplate(__REGA0(struct BoardInfo *bi),
         board->AccelPending = 1;
         if (Surface(bi, ri, format, &s) && (mask == 0xff || s.Bpp != 1) &&
             TemplateDraw(bi, board, &s, t, x, y, w, h)) {
-            board->HwTemplates++;
+            EG_STAT(board, EG_HW_TEMPLATE);
             if (board->InSoftware || board->Opt.Sync)
                 EgIdle(board);
             Give(bi, board);
@@ -311,8 +312,7 @@ static void ASM EgBlitTemplate(__REGA0(struct BoardInfo *bi),
         }
         Give(bi, board);
     }
-    if (board)
-        board->SwTemplates++;
+    EG_STAT(board, EG_SW_TEMPLATE);
     SOFTWARE_ENTER(board);
     bi->BlitTemplateDefault(bi, ri, t, x, y, w, h, mask, format);
     SOFTWARE_LEAVE(board);
@@ -325,6 +325,7 @@ static void ASM EgBlitPattern(__REGA0(struct BoardInfo *bi),
                               __REGD4(UBYTE mask), __REGD7(RGBFTYPE format))
 {
     struct EgBoard *board = EgGetBoard(bi);
+    EG_STAT(board, EG_SW_PATTERN);
     SOFTWARE_ENTER(board);
     bi->BlitPatternDefault(bi, ri, p, x, y, w, h, mask, format);
     SOFTWARE_LEAVE(board);
@@ -335,6 +336,7 @@ static void ASM EgDrawLine(__REGA0(struct BoardInfo *bi),
                            __REGD0(UBYTE mask), __REGD7(RGBFTYPE format))
 {
     struct EgBoard *board = EgGetBoard(bi);
+    EG_STAT(board, EG_SW_LINE);
     SOFTWARE_ENTER(board);
     bi->DrawLineDefault(bi, ri, l, mask, format);
     SOFTWARE_LEAVE(board);
@@ -601,7 +603,7 @@ static void ASM EgBlitPlanar2Chunky(__REGA0(struct BoardInfo *bi),
         if (Surface(bi, ri, RGBFB_CLUT, &s) && s.Bpp == 1 &&
             PlanarBands(bi, board, &s, &p, NULL, dx, dy, w, h, mask)) {
             board->AccelPending = 1;
-            board->HwPlanar++;
+            EG_STAT(board, EG_HW_PLANAR);
             if (board->InSoftware || board->Opt.Sync)
                 EgIdle(board);
             Give(bi, board);
@@ -609,8 +611,7 @@ static void ASM EgBlitPlanar2Chunky(__REGA0(struct BoardInfo *bi),
         }
         Give(bi, board);
     }
-    if (board)
-        board->SwPlanar++;
+    EG_STAT(board, EG_SW_PLANAR);
     SOFTWARE_ENTER(board);
     bi->BlitPlanar2ChunkyDefault(bi, bm, ri, sx, sy, dx, dy, w, h, minterm, mask);
     SOFTWARE_LEAVE(board);
@@ -635,7 +636,7 @@ static void ASM EgBlitPlanar2Direct(__REGA0(struct BoardInfo *bi),
         if (Surface(bi, ri, ri->RGBFormat, &s) && s.Bpp != 1 &&
             PlanarBands(bi, board, &s, &p, cim, dx, dy, w, h, mask)) {
             board->AccelPending = 1;
-            board->HwPlanar++;
+            EG_STAT(board, EG_HW_PLANAR);
             if (board->InSoftware || board->Opt.Sync)
                 EgIdle(board);
             Give(bi, board);
@@ -643,8 +644,7 @@ static void ASM EgBlitPlanar2Direct(__REGA0(struct BoardInfo *bi),
         }
         Give(bi, board);
     }
-    if (board)
-        board->SwPlanar++;
+    EG_STAT(board, EG_SW_PLANAR);
     SOFTWARE_ENTER(board);
     bi->BlitPlanar2DirectDefault(bi, bm, ri, cim, sx, sy, dx, dy, w, h, minterm, mask);
     SOFTWARE_LEAVE(board);

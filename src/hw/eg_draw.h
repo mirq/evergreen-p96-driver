@@ -28,6 +28,7 @@ struct EgDraw {
     ULONG StreamOff, StreamSize, StreamPos;
     ULONG TempOff, TempSize;/* GPU-only temporary surface */
     ULONG Ops;
+    ULONG Overlaps;     /* copies that went through the temp surface */
     UBYTE Ready;
     UBYTE Pipe;             /* 0 unknown, 1 solid, 2 copy */
     UBYTE CbDirty;          /* colour buffer written since the last flush */

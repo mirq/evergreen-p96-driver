@@ -6,6 +6,7 @@
 #   make test       host build of the hardware core and its unit tests
 #   make dist       collect everything for PI0:evg/ under build/dist
 #   make deploy     dist, then copy it to the Pi share (tools/amiga.py)
+#   make install    deploy, then install onto the Amiga's SYS: and verify
 
 CROSS ?= $(HOME)/amiga/toolchains/images/m68k/opt/m68k-amigaos/bin/m68k-amigaos-
 CC := $(CROSS)gcc
@@ -61,7 +62,7 @@ CHIP_SOURCES := \
 	src/chip/debug.c \
 	src/chip/runtime_shim.c
 
-TOOLS := $(filter $(patsubst tools/%.c,%,$(wildcard tools/eg*.c)),egprobe egdma egrom egpost egmode egcp eg2d eg3ddemo egstate)
+TOOLS := $(filter $(patsubst tools/%.c,%,$(wildcard tools/eg*.c)),egprobe egdma egrom egpost egmode egcp eg2d eg3ddemo egstate egstats)
 P96_TOOLS := p96screen rtgpresent wbmode p2ctest
 P96_TOOL_BINARIES := $(addprefix $(BUILD)/tools/,$(P96_TOOLS))
 ICON_TOOLTYPES := BOARDTYPE=Prometheus
@@ -122,7 +123,7 @@ CARD_OBJECTS := $(patsubst $(CARD_DIR)/%.c,$(BUILD)/card/%.o,$(CARD_SOURCES))
 HOST_SOURCES := $(HW_SOURCES) host/mock.c host/test_main.c
 HOST_TEST := $(BUILD)/host/egtest
 
-.PHONY: promlib package all chip card tools test dist deploy clean
+.PHONY: promlib package all chip card tools test dist deploy install clean
 .SECONDARY:
 
 all: chip card tools
@@ -222,6 +223,9 @@ $(BUILD)/tools/hw/%.o: src/hw/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(TOOL_CPPFLAGS) $(TOOL_CFLAGS) $(call warn,$<) -MMD -MP -c $< -o $@
 
+# egstats reads the board struct of the loaded chip
+$(BUILD)/tools/egstats.o: TOOL_CPPFLAGS += -Isrc/chip
+
 $(BUILD)/tools/%.o: tools/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(TOOL_CPPFLAGS) $(TOOL_CFLAGS) $(WARN) -MMD -MP -c $< -o $@
@@ -250,6 +254,10 @@ dist: all promlib
 
 deploy: dist
 	$(PYTHON) tools/amiga.py deploy $(BUILD)/dist evg
+
+# deploy, then copy onto the Amiga's disk and check it (reboot to load)
+install: deploy
+	$(PYTHON) tools/amiga.py install $(BUILD)/dist
 
 # Release archive: Install script, chip + card + library, monitor icon,
 # diagnostic tools and documentation (always the release build).

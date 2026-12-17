@@ -5,6 +5,8 @@ Works when the `amiga` MCP server is disconnected; every call goes through
 `ssh mirek@a314.local tfpi-mcp call <tool> '<json>'`.
 
   amiga.py deploy <local-dir> <share-subdir>   copy a tree to PI0:<subdir>
+  amiga.py install <dist-dir>                  Execute Install from PI0:evg, then
+                                               check the SYS: copies by size
   amiga.py run "<AmigaDOS command>" [-t SEC]   run, print output, exit rc
   amiga.py serial [--tail N]                   tail of the serial log
   amiga.py mem <addr> <len> [-w 1|2|4]         memory read (force)
@@ -13,6 +15,7 @@ Works when the `amiga` MCP server is disconnected; every call goes through
 """
 import argparse
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -44,6 +47,38 @@ def deploy(local, subdir):
     print("deployed %s -> PI0:%s" % (local, subdir))
 
 
+# installed path on the Amiga -> path inside the dist tree
+INSTALLED = {
+    "SYS:Libs/Picasso96/Evergreen.chip": "Libs/Picasso96/Evergreen.chip",
+    "SYS:Libs/Picasso96/Prometheus.card": "Libs/Picasso96/Prometheus.card",
+    "SYS:Libs/prometheus.library": "Libs/prometheus.library",
+}
+
+
+def amiga_size(path):
+    out = call("amiga_run", {"command": 'List %s LFORMAT "%%l"' % path, "timeout": 20}).get("output", "")
+    return int(out.split()[0]) if out.split() and out.split()[0].isdigit() else -1
+
+
+def install(local):
+    """Execute Install, then make sure SYS: holds this build: right after a
+    deploy PI0: has served the previous file (2026-12-18), so a mismatch is
+    copied once more straight from PI0:evg before giving up."""
+    res = call("amiga_run", {"command": "Execute Install", "cwd": "PI0:evg", "timeout": 60}, timeout=120)
+    if "error" in res or res.get("rc"):
+        print(res.get("output", "") + res.get("error", ""))
+        return 20
+    bad = 0
+    for dest, rel in INSTALLED.items():
+        want = os.path.getsize(os.path.join(local, rel))
+        if amiga_size(dest) != want:
+            call("amiga_run", {"command": "Copy PI0:evg/%s TO %s CLONE" % (rel, dest), "timeout": 30})
+        got = amiga_size(dest)
+        print("%-40s %s (%d bytes)" % (dest, "ok" if got == want else "WRONG, has %d" % got, want))
+        bad += got != want
+    return 20 if bad else 0
+
+
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -52,6 +87,7 @@ def main():
     s = sub.add_parser("serial"); s.add_argument("--tail", type=int, default=4000)
     m = sub.add_parser("mem"); m.add_argument("addr"); m.add_argument("length", type=int)
     m.add_argument("-w", type=int, default=4)
+    i = sub.add_parser("install"); i.add_argument("local")
     sub.add_parser("status")
     a = sub.add_parser("agent-start"); a.add_argument("--readonly", action="store_true")
     sub.add_parser("agent-stop")
@@ -62,6 +98,8 @@ def main():
     if o.cmd == "deploy":
         deploy(o.local, o.subdir)
         return 0
+    if o.cmd == "install":
+        return install(o.local)
     if o.cmd == "run":
         res = call("amiga_run", {"command": o.command, "timeout": o.t}, timeout=o.t + 60)
         sys.stdout.write(res.get("output", "") or "")

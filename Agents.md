@@ -45,7 +45,11 @@ Rules for anyone (human or agent) changing this repository.
 ## Workflow
 
 - Build: `make` (chip, card, tools), `make test` (host), `make deploy`
-  (copies `build/dist` to `PI0:evg/`).
+  (copies `build/dist` to `PI0:evg/`), `make install` (deploy, then
+  `Execute Install` onto the Amiga's SYS: with a size check; always do this
+  before testing a new driver, then reboot).
+- `C/egstats [RESET]` prints the driver's per-hook counters; `egstats BENCH`
+  times P96Speed-like calls on 1024x768 with the counters per test.
 - Run on the Amiga: `python3 tools/amiga.py run "PI0:evg/C/<tool> ..."`.
   Works when the `amiga` MCP server is disconnected.
 - After a reboot: `Assign LIBS: PI0:evg/Libs SYS:Libs` before anything opens
