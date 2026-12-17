@@ -151,6 +151,9 @@ void eg_draw_invalidate(struct EgDraw *d)
     d->ConstGpu = 0;
     d->ExpGpu = 0;
     d->CbDirty = 1;
+    d->VtxStride = 0;
+    d->BaseVtx = 0xffffffffUL;
+    d->DrawState = 0;
 }
 
 /* space in the stream area (vertices, constants), 256-byte aligned */
@@ -223,6 +226,9 @@ static void Begin(struct EgDraw *d)
         d->RtBase = d->TexBase = 0xffffffffUL;
         d->ConstGpu = 0;
         d->ExpGpu = 0;
+        d->VtxStride = 0;
+        d->BaseVtx = 0xffffffffUL;
+        d->DrawState = 0;
     }
 }
 
@@ -329,26 +335,89 @@ static void Shaders(struct EgDraw *d, UBYTE pipe)
 #define PADD(d, k, t0) do { (void)(t0); } while (0)
 #endif
 
+/*
+ * End of every operation: draw the RECTLIST at vbGpu, fence, commit.
+ * Leaner than xati's evergreen_finish_op (27 dwords): the vertex resource
+ * spans the whole stream area and is bound once per stride and stream
+ * generation (with the texture-cache flush the vertex fetch needs, Cedar
+ * fetches vertices through TC); each draw only moves SQ_VTX_BASE_VTX_LOC
+ * (MiniGL expects it 0 when it takes the ring: eg_draw_handoff). Primitive
+ * and index type are set once. 6 dwords per draw, then the fence.
+ */
 static void Finish(struct EgDraw *d, ULONG vbGpu, ULONG vbBytes, ULONG vtxSize)
 {
-    struct radeon_accel_state *st = (struct radeon_accel_state *)d->State;
+    RADEONInfoPtr info = Info(d);
+    ScrnInfoPtr pScrn = info;
+    ULONG streamGpu = d->Hw->VramGpuBase + d->StreamOff, base;
+    ULONG t = PT(d);
 
-    st->vbo.vb_start_op = (LONG)vbGpu;
-    st->vbo.vb_offset = vbGpu + vbBytes;
-    st->dst_size = 0;           /* colour buffer flush deferred */
-    st->dst_obj.domain = RADEON_GEM_DOMAIN_VRAM;
-    {
-        ULONG t = PT(d);
-        evergreen_finish_op(Info(d), (int)vtxSize);
-        PADD(d, 2, t);
-        eg_cp_fence_emit(d->Cp);     /* WaitBlitter reads it (eg_cp_sync) */
-        PADD(d, 3, t);
-        eg_cp_commit(d->Cp);
-        PADD(d, 4, t);
-        PADD(d, 5, t);
+    if (d->VtxStride != vtxSize || d->VtxGen != d->StreamGen) {
+        BEGIN_BATCH(5 + 10);
+        PACK3(IT_SURFACE_SYNC, 4);
+        E32(TC_ACTION_ENA_bit);
+        E32((d->StreamSize + 255) >> 8);
+        E32(streamGpu >> 8);
+        E32(10);
+        PACK0(SQ_FETCH_RESOURCE + SQ_FETCH_RESOURCE_vs * SQ_FETCH_RESOURCE_offset, 8);
+        E32(streamGpu);                                   /* BASE_ADDRESS */
+        E32(d->StreamSize - 1);                           /* SIZE (bytes - 1) */
+        E32((vtxSize << SQ_VTX_CONSTANT_WORD2_0__STRIDE_shift) |
+            ((ULONG)SQ_ENDIAN_8IN32 << SQ_VTX_CONSTANT_WORD2_0__ENDIAN_SWAP_shift));
+        E32(((ULONG)SQ_SEL_X << SQ_VTX_CONSTANT_WORD3_0__DST_SEL_X_shift) |
+            ((ULONG)SQ_SEL_Y << SQ_VTX_CONSTANT_WORD3_0__DST_SEL_Y_shift) |
+            ((ULONG)SQ_SEL_Z << SQ_VTX_CONSTANT_WORD3_0__DST_SEL_Z_shift) |
+            ((ULONG)SQ_SEL_W << SQ_VTX_CONSTANT_WORD3_0__DST_SEL_W_shift));
+        E32(0);
+        E32(0);
+        E32(0);
+        E32((ULONG)SQ_TEX_VTX_VALID_BUFFER << SQ_VTX_CONSTANT_WORD7_0__TYPE_shift);
+        END_BATCH();
+        d->VtxStride = vtxSize;
+        d->VtxGen = d->StreamGen;
     }
+    if (!d->DrawState) {
+        BEGIN_BATCH(7);
+        EREG(VGT_PRIMITIVE_TYPE, DI_PT_RECTLIST);
+        PACK3(IT_INDEX_TYPE, 1);
+        E32(IT_INDEX_TYPE_SWAP_MODE(ENDIAN_8IN32) | DI_INDEX_SIZE_16_BIT);
+        PACK3(IT_NUM_INSTANCES, 1);
+        E32(1);
+        END_BATCH();
+        d->DrawState = 1;
+    }
+    base = (vbGpu - streamGpu) / vtxSize;
+    BEGIN_BATCH(6);
+    if (base != d->BaseVtx) {
+        EREG(SQ_VTX_BASE_VTX_LOC, base);
+        d->BaseVtx = base;
+    }
+    PACK3(IT_DRAW_INDEX_AUTO, 2);
+    E32(vbBytes / vtxSize);
+    E32(DI_SRC_SEL_AUTO_INDEX);
+    END_BATCH();
+    PADD(d, 2, t);
+    eg_cp_fence_emit(d->Cp);     /* WaitBlitter reads it (eg_cp_sync) */
+    PADD(d, 3, t);
+    eg_cp_commit(d->Cp);
+    PADD(d, 4, t);
+    PADD(d, 5, t);
     d->CbDirty = 1;
     d->Ops++;
+}
+
+/* Before a 3D client takes the ring: the state it expects from us */
+void eg_draw_handoff(struct EgDraw *d)
+{
+    RADEONInfoPtr info = Info(d);
+    ScrnInfoPtr pScrn = info;
+
+    if (!d->Ready || d->Cp->Dead || d->BaseVtx == 0)
+        return;
+    BEGIN_BATCH(3);
+    EREG(SQ_VTX_BASE_VTX_LOC, 0);
+    END_BATCH();
+    eg_cp_commit(d->Cp);
+    d->BaseVtx = 0;
 }
 
 /* pen as raw pixel bits -> the target format's channel fields (r, g, b, a

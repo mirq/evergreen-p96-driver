@@ -52,6 +52,7 @@ BOOL Eg3DLock(__REGA6(struct EgChipBase *base))
     if (!board || !board->AccelReady)
         return FALSE;
     ObtainSemaphore(&board->EngineLock);
+    eg_draw_handoff(&board->Draw);
     board->Locked3D = 1;
     return TRUE;
 }

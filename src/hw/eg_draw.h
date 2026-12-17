@@ -44,6 +44,10 @@ struct EgDraw {
     ULONG MonoEndian;       /* SQ_TEX ENDIAN_SWAP for 1-bit textures */
     ULONG ExpGpu, ExpFg, ExpBg, ExpGen;  /* expand constants bound now (ExpGpu 0: none) */
     UBYTE ExpBpp, ExpTransp, Pad4[2];
+    /* lean draw (Finish): the vertex resource spans the stream area, each
+     * draw moves SQ_VTX_BASE_VTX_LOC; 0 unknown / ~0 unknown */
+    ULONG VtxStride, VtxGen, BaseVtx;
+    UBYTE DrawState, Pad5[3];
     /* EG_PROFILE: section times of eg_draw_fill (state, vertices,
      * finish_op, fence, commit, empty), clock set by the chip */
     ULONG (*Clock)(void *arg);
@@ -59,6 +63,8 @@ BOOL eg_draw_init(struct EgDraw *d, struct EgHw *hw, struct EgCp *cp,
                   ULONG tempOff, ULONG tempSize);
 /* the engine state is unknown (other user of the ring, reset) */
 void eg_draw_invalidate(struct EgDraw *d);
+/* the ring goes to a 3D client: put back what it expects (eg3d.c) */
+void eg_draw_handoff(struct EgDraw *d);
 
 /* rop3: CB ROP3 code (0xCC copy, 0x55 invert dst, 0x66 xor, ...);
  * mask: 8-bit plane mask (only 0xff accepted except at 8 bpp: 0 or 0xff) */
