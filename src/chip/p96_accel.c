@@ -277,25 +277,42 @@ static void ASM EgBlitRectNoMaskComplete(__REGA0(struct BoardInfo *bi),
  * 32 bits, as rtg.library), INVERSVID inverts the bits on upload. A partial
  * plane mask at 8 bits stays in software (no per-bit write mask).
  */
+/* Draw modes of templates and patterns: JAM1 transparent, JAM2 opaque,
+ * COMPLEMENT = transparent XOR with all ones (RGB only at 32 bits, as
+ * rtg.library), INVERSVID inverts the bits on upload */
+struct Mono {
+    ULONG Fg, Bg;
+    BOOL Transparent;
+    UBYTE Rop, Flip;
+};
+
+static void MonoMode(UBYTE mode, ULONG fg, ULONG bg, UBYTE bpp, struct Mono *m)
+{
+    m->Fg = fg;
+    m->Bg = bg;
+    m->Rop = 0xCC;
+    m->Flip = (mode & INVERSVID) ? 0xff : 0;
+    m->Transparent = !(mode & JAM2);
+    if (mode & COMPLEMENT) {
+        m->Transparent = TRUE;
+        m->Rop = 0x66;                                /* S ^ D */
+        m->Fg = bpp == 1 ? 0xff : bpp == 2 ? 0xffff : 0x00ffffffUL;
+        m->Bg = 0;
+    }
+}
+
 static BOOL TemplateDraw(struct BoardInfo *bi, struct EgBoard *board,
                          const struct EgSurf *s, const struct Template *t,
                          WORD x, WORD y, WORD w, WORD h)
 {
     ULONG lo = (ULONG)bi->MemoryBase, hi = lo + bi->MemorySize;
     ULONG mem = (ULONG)t->Memory, off = t->XOffset, nb, pitch, band, gpu;
-    UBYTE mode = t->DrawMode, flip = (mode & INVERSVID) ? 0xff : 0;
-    ULONG fg = t->FgPen, bg = t->BgPen, rop = 0xCC;
-    BOOL transparent = !(mode & JAM2);
+    struct Mono mo;
     WORD y0;
 
     if (!mem || (mem >= lo && mem < hi) || t->BytesPerRow <= 0 || w <= 0 || h <= 0)
         return FALSE;
-    if (mode & COMPLEMENT) {
-        transparent = TRUE;
-        rop = 0x66;                                   /* S ^ D */
-        fg = s->Bpp == 1 ? 0xff : s->Bpp == 2 ? 0xffff : 0x00ffffffUL;
-        bg = 0;
-    }
+    MonoMode(t->DrawMode, t->FgPen, t->BgPen, s->Bpp, &mo);
     mem += off >> 3;
     off &= 7;
     nb = (off + (UWORD)w + 7) >> 3;
@@ -314,13 +331,13 @@ static BOOL TemplateDraw(struct BoardInfo *bi, struct EgBoard *board,
             for (i = 0; i < nb; i += 4) {
                 ULONG v = 0, b;
                 for (b = 0; b < 4; ++b)
-                    v = (v << 8) | (i + b < nb ? eg_bitrev[(UBYTE)(src[i + b] ^ flip)] : 0);
+                    v = (v << 8) | (i + b < nb ? eg_bitrev[(UBYTE)(src[i + b] ^ mo.Flip)] : 0);
                 d[i >> 2] = v;
             }
         }
         if (!eg_draw_expand(&board->Draw, s, x, (WORD)(y + y0), w, bh, gpu, pitch * 8,
-                            off + (UWORD)w, (ULONG)bh, (WORD)off, 0, fg, bg,
-                            transparent, (UBYTE)rop))
+                            off + (UWORD)w, (ULONG)bh, (WORD)off, 0, mo.Fg, mo.Bg,
+                            mo.Transparent, mo.Rop))
             return FALSE;
     }
     return TRUE;
@@ -359,6 +376,37 @@ static void ASM EgBlitTemplate(__REGA0(struct BoardInfo *bi),
     SOFTWARE_LEAVE(board);
 }
 
+/*
+ * Area patterns (RectFill with SetAfPt): 16 pixels wide, 2^Size rows. The
+ * rows go up as a 16 x 2^Size 1-bit texture (one long per row, bit-
+ * reversed, 64-byte pitch) and the pattern shader repeats it over the
+ * rectangle from (XOffset, YOffset), with the template draw modes. The
+ * Radeon 9200 does the same with its 8x8 mono brush.
+ */
+static BOOL PatternDraw(struct BoardInfo *bi, struct EgBoard *board,
+                        const struct EgSurf *s, const struct Pattern *p,
+                        WORD x, WORD y, WORD w, WORD h)
+{
+    ULONG lo = (ULONG)bi->MemoryBase, hi = lo + bi->MemorySize;
+    ULONG mem = (ULONG)p->Memory, rows, r, gpu;
+    const UBYTE *src = (const UBYTE *)p->Memory;
+    volatile ULONG *m;
+    struct Mono mm;
+
+    if (!mem || (mem >= lo && mem < hi) || p->Size > 8 || w <= 0 || h <= 0)
+        return FALSE;
+    MonoMode(p->DrawMode, p->FgPen, p->BgPen, s->Bpp, &mm);
+    rows = 1UL << p->Size;
+    m = (volatile ULONG *)eg_draw_upload(&board->Draw, rows * 64, &gpu);
+    if (!m)
+        return FALSE;
+    for (r = 0; r < rows; ++r)
+        m[r * 16] = ((ULONG)eg_bitrev[(UBYTE)(src[r * 2] ^ mm.Flip)] << 24) |
+                    ((ULONG)eg_bitrev[(UBYTE)(src[r * 2 + 1] ^ mm.Flip)] << 16);
+    return eg_draw_pattern(&board->Draw, s, x, y, w, h, gpu, p->Size, p->XOffset,
+                           p->YOffset, mm.Fg, mm.Bg, mm.Transparent, mm.Rop);
+}
+
 static void ASM EgBlitPattern(__REGA0(struct BoardInfo *bi),
                               __REGA1(struct RenderInfo *ri),
                               __REGA2(struct Pattern *p), __REGD0(WORD x),
@@ -366,6 +414,20 @@ static void ASM EgBlitPattern(__REGA0(struct BoardInfo *bi),
                               __REGD4(UBYTE mask), __REGD7(RGBFTYPE format))
 {
     struct EgBoard *board = EgGetBoard(bi);
+    struct EgSurf s;
+
+    if (board && p && Take(bi, board)) {
+        board->AccelPending = 1;    /* a partial attempt is waited for */
+        if (Surface(bi, ri, format, &s) && (mask == 0xff || s.Bpp != 1) &&
+            PatternDraw(bi, board, &s, p, x, y, w, h)) {
+            EG_STAT(board, EG_HW_PATTERN);
+            if (board->InSoftware || board->Opt.Sync)
+                EgIdle(board);
+            Give(bi, board);
+            return;
+        }
+        Give(bi, board);
+    }
     EG_STAT(board, EG_SW_PATTERN);
     SOFTWARE_ENTER(board);
     bi->BlitPatternDefault(bi, ri, p, x, y, w, h, mask, format);

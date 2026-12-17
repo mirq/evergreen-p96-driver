@@ -563,11 +563,10 @@ int evergreen_copy_ps(RADEONChipFamily ChipSet, uint32_t* shader)
  * R0.x * C0 + C1 (C0 = fg - bg, C1 = bg, in the target's channel order).
  * Uses the copy VS (position + texcoord).
  */
-int evergreen_expand_ps(RADEONChipFamily ChipSet, uint32_t* shader)
+static int expand_ps(uint32_t* shader, int coord)
 {
     int i = 0, c;
 
-    (void)ChipSet;
     /* CF 0: interpolate the texcoord (ALU 4..7) */
     shader[i++] = CF_ALU_DWORD0(ADDR(4), KCACHE_BANK0(0), KCACHE_BANK1(0),
                                 KCACHE_MODE0(SQ_CF_KCACHE_NOP));
@@ -642,12 +641,26 @@ int evergreen_expand_ps(RADEONChipFamily ChipSet, uint32_t* shader)
                              SAMPLER_INDEX_MODE(SQ_CF_INDEX_NONE));
     shader[i++] = TEX_DWORD1(DST_GPR(0), DST_REL(ABSOLUTE), DST_SEL_X(SQ_SEL_X),
                              DST_SEL_Y(SQ_SEL_Y), DST_SEL_Z(SQ_SEL_Z), DST_SEL_W(SQ_SEL_W),
-                             LOD_BIAS(0), COORD_TYPE_X(TEX_UNNORMALIZED),
-                             COORD_TYPE_Y(TEX_UNNORMALIZED), COORD_TYPE_Z(TEX_UNNORMALIZED),
-                             COORD_TYPE_W(TEX_UNNORMALIZED));
+                             LOD_BIAS(0), COORD_TYPE_X(coord),
+                             COORD_TYPE_Y(coord), COORD_TYPE_Z(coord),
+                             COORD_TYPE_W(coord));
     shader[i++] = TEX_DWORD2(OFFSET_X(0), OFFSET_Y(0), OFFSET_Z(0), SAMPLER_ID(0),
                              SRC_SEL_X(SQ_SEL_X), SRC_SEL_Y(SQ_SEL_Y), SRC_SEL_Z(SQ_SEL_0),
                              SRC_SEL_W(SQ_SEL_1));
     shader[i++] = TEX_DWORD_PAD;
     return i;
+}
+
+int evergreen_expand_ps(RADEONChipFamily ChipSet, uint32_t* shader)
+{
+    (void)ChipSet;
+    return expand_ps(shader, TEX_UNNORMALIZED);
+}
+
+/* the same with normalized coordinates, so the sampler can wrap: Picasso96
+ * patterns (16 x 2^n texels, repeated over the rectangle) */
+int evergreen_pattern_ps(RADEONChipFamily ChipSet, uint32_t* shader)
+{
+    (void)ChipSet;
+    return expand_ps(shader, TEX_NORMALIZED);
 }

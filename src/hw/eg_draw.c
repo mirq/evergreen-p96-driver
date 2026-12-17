@@ -19,6 +19,7 @@
 #define COPY_VS  1024
 #define COPY_PS  1536
 #define EXPAND_PS 2048
+#define PATTERN_PS 2560
 #define SHADER_BYTES 2560
 
 const UBYTE eg_bitrev[256] = {
@@ -80,17 +81,19 @@ static void WriteShaders(struct EgDraw *d, ULONG off)
 {
     uint32_t buf[128];
     volatile ULONG *dst = (volatile ULONG *)(d->Hw->Vram + off);
-    static const int place[5] = { SOLID_VS, SOLID_PS, COPY_VS, COPY_PS, EXPAND_PS };
+    static const int place[6] = { SOLID_VS, SOLID_PS, COPY_VS, COPY_PS, EXPAND_PS,
+                                  PATTERN_PS };
     int k, i, n;
 
-    for (k = 0; k < 5; ++k) {
+    for (k = 0; k < 6; ++k) {
         memset(buf, 0, sizeof(buf));
         switch (k) {
         case 0: n = evergreen_solid_vs(CHIP_FAMILY_CEDAR, buf); break;
         case 1: n = evergreen_solid_ps(CHIP_FAMILY_CEDAR, buf); break;
         case 2: n = evergreen_copy_vs(CHIP_FAMILY_CEDAR, buf); break;
         case 3: n = evergreen_copy_ps(CHIP_FAMILY_CEDAR, buf); break;
-        default: n = evergreen_expand_ps(CHIP_FAMILY_CEDAR, buf); break;
+        case 4: n = evergreen_expand_ps(CHIP_FAMILY_CEDAR, buf); break;
+        default: n = evergreen_pattern_ps(CHIP_FAMILY_CEDAR, buf); break;
         }
         /* buf holds cpu_to_le32() words: on the 68k a long write puts them
          * in memory little-endian, as the shader fetch expects */
@@ -287,7 +290,7 @@ static void Shaders(struct EgDraw *d, UBYTE pipe)
         BEGIN_BATCH(3);
         EREG(DB_SHADER_CONTROL, (EARLY_Z_THEN_LATE_Z << Z_ORDER_shift) |
                                 DUAL_EXPORT_ENABLE_bit |
-                                (pipe == 3 ? KILL_ENABLE_bit : 0));
+                                (pipe >= 3 ? KILL_ENABLE_bit : 0));
         END_BATCH();
     }
     CLEAR(vs_conf);
@@ -297,25 +300,28 @@ static void Shaders(struct EgDraw *d, UBYTE pipe)
     vs_conf.num_gprs = 2;
     vs_conf.stack_size = 0;
     evergreen_vs_setup(info, &vs_conf, RADEON_GEM_DOMAIN_VRAM);
-    ps_conf.shader_addr = d->ShaderGpu + (pipe == 1 ? SOLID_PS : pipe == 2 ? COPY_PS : EXPAND_PS);
+    ps_conf.shader_addr = d->ShaderGpu + (pipe == 1 ? SOLID_PS : pipe == 2 ? COPY_PS :
+                                          pipe == 3 ? EXPAND_PS : PATTERN_PS);
     ps_conf.shader_size = 512;
-    ps_conf.num_gprs = pipe == 3 ? 2 : 1;
+    ps_conf.num_gprs = pipe >= 3 ? 2 : 1;
     ps_conf.stack_size = 0;
     ps_conf.clamp_consts = 0;
     ps_conf.export_mode = 2;
     evergreen_ps_setup(info, &ps_conf, RADEON_GEM_DOMAIN_VRAM);
+    /* the sampler and the texcoord interpolant belong to the textured
+     * pipes (they used to be set for the solid pipe only, so copies and
+     * expands ran with whatever a 3D client had left in sampler 0) */
     if (pipe == 1)
         evergreen_set_spi(info, 0, 0);
-    if (pipe != 1)
-        d->TexBase = 0xffffffffUL;
     else {
         tex_sampler_t samp;
+        d->TexBase = 0xffffffffUL;
         evergreen_set_spi(info, 0, 1);
         CLEAR(samp);
         samp.id = 0;
-        /* expand: patterns repeat (the texture is the pattern) */
-        samp.clamp_x = pipe == 3 ? SQ_TEX_WRAP : SQ_TEX_CLAMP_LAST_TEXEL;
-        samp.clamp_y = pipe == 3 ? SQ_TEX_WRAP : SQ_TEX_CLAMP_LAST_TEXEL;
+        /* pattern: normalized coordinates, the 16 x 2^n texture repeats */
+        samp.clamp_x = pipe == 4 ? SQ_TEX_WRAP : SQ_TEX_CLAMP_LAST_TEXEL;
+        samp.clamp_y = pipe == 4 ? SQ_TEX_WRAP : SQ_TEX_CLAMP_LAST_TEXEL;
         samp.clamp_z = SQ_TEX_WRAP;
         samp.xy_mag_filter = SQ_TEX_XY_FILTER_POINT;
         samp.xy_min_filter = SQ_TEX_XY_FILTER_POINT;
@@ -664,10 +670,10 @@ static void MonoTexture(struct EgDraw *d, ULONG base, ULONG pitchBits, ULONG w, 
     d->TexBase = 0xffffffffUL;   /* the copy path must re-emit its texture */
 }
 
-BOOL eg_draw_expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
-                    WORD w, WORD h, ULONG mono, ULONG pitchBits, ULONG texW,
-                    ULONG texH, WORD tx, WORD ty, ULONG fg, ULONG bg,
-                    BOOL transparent, UBYTE rop3)
+static BOOL Expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
+                   WORD w, WORD h, ULONG mono, ULONG pitchBits, ULONG texW,
+                   ULONG texH, const ULONG tc[4], ULONG fg, ULONG bg,
+                   BOOL transparent, UBYTE rop3, UBYTE pipe)
 {
     RADEONInfoPtr info = Info(d);
     ScrnInfoPtr pScrn = info;
@@ -681,7 +687,7 @@ BOOL eg_draw_expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
         !Place(d, s, x, y, w, h, &base, &xoff, &yoff, &pitch, &rows))
         return FALSE;
     Begin(d);
-    Shaders(d, 3);
+    Shaders(d, pipe);
     /* the texture is CPU-written: no colour buffer flush needed here */
     MonoTexture(d, mono, pitchBits, texW, texH);
     Target(d, base, pitch, rows, s->Bpp, rop3);
@@ -721,11 +727,49 @@ BOOL eg_draw_expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
     dy = y + yoff;
     v = Stream(d, 48, &vgpu);
     v[0] = I2F(dx);         v[1] = I2F(dy);
-    v[2] = I2F(tx);         v[3] = I2F(ty);
+    v[2] = tc[0];           v[3] = tc[1];
     v[4] = I2F(dx);         v[5] = I2F(dy + h);
-    v[6] = I2F(tx);         v[7] = I2F(ty + h);
+    v[6] = tc[0];           v[7] = tc[3];
     v[8] = I2F(dx + w);     v[9] = I2F(dy + h);
-    v[10] = I2F(tx + w);    v[11] = I2F(ty + h);
+    v[10] = tc[2];          v[11] = tc[3];
     Finish(d, vgpu, 48, 16);
     return !d->Cp->Dead;
+}
+
+BOOL eg_draw_expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
+                    WORD w, WORD h, ULONG mono, ULONG pitchBits, ULONG texW,
+                    ULONG texH, WORD tx, WORD ty, ULONG fg, ULONG bg,
+                    BOOL transparent, UBYTE rop3)
+{
+    ULONG tc[4];
+    tc[0] = I2F(tx);
+    tc[1] = I2F(ty);
+    tc[2] = I2F(tx + w);
+    tc[3] = I2F(ty + h);
+    return Expand(d, s, x, y, w, h, mono, pitchBits, texW, texH, tc, fg, bg,
+                  transparent, rop3, 3);
+}
+
+/* n / 2^shift as a float (exact: only the exponent moves) */
+static ULONG I2FShift(LONG n, UBYTE shift)
+{
+    ULONG f = I2F(n);
+    return f ? f - ((ULONG)shift << 23) : 0;
+}
+
+BOOL eg_draw_pattern(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
+                     WORD w, WORD h, ULONG mono, UBYTE sizeLog2, UWORD xoff,
+                     UWORD yoff, ULONG fg, ULONG bg, BOOL transparent, UBYTE rop3)
+{
+    ULONG tc[4];
+    /* pixel i, j of the rectangle shows texel (xoff + i) & 15,
+     * (yoff + j) & (2^size - 1): normalized and wrapped by the sampler */
+    xoff &= 15;
+    yoff &= (UWORD)((1U << sizeLog2) - 1);
+    tc[0] = I2FShift(xoff, 4);
+    tc[1] = I2FShift(yoff, sizeLog2);
+    tc[2] = I2FShift((LONG)xoff + w, 4);
+    tc[3] = I2FShift((LONG)yoff + h, sizeLog2);
+    return Expand(d, s, x, y, w, h, mono, 512, 16, 1UL << sizeLog2, tc, fg, bg,
+                  transparent, rop3, 4);
 }

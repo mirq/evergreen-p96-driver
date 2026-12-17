@@ -76,6 +76,11 @@ BOOL eg_draw_copy(struct EgDraw *d, const struct EgSurf *src, WORD sx, WORD sy,
 /* Space for CPU-written data the engine reads next (1-bit textures):
  * 256-byte aligned, valid until the stream area wraps (which waits for the
  * engine first). NULL if the engine is not usable. */
+/* Picasso96 pattern: mono = GPU address of 2^sizeLog2 rows of 16 bits
+ * (bit-reversed, 64-byte pitch), repeated from (xoff, yoff) */
+BOOL eg_draw_pattern(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
+                     WORD w, WORD h, ULONG mono, UBYTE sizeLog2, UWORD xoff,
+                     UWORD yoff, ULONG fg, ULONG bg, BOOL transparent, UBYTE rop3);
 volatile UBYTE *eg_draw_upload(struct EgDraw *d, ULONG bytes, ULONG *gpu);
 /* 1-bit texture (FMT_1, pitchBits per row, texW x texH texels, repeating)
  * expanded into w x h pixels at x,y: bit 1 = fg, bit 0 = bg or untouched
