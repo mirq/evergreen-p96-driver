@@ -244,7 +244,7 @@ dist: all promlib
 	cp $(TOOL_BINARIES) $(P96_TOOL_BINARIES) $(BUILD)/dist/C/
 	cp $(CHIP_TARGET) $(CARD_TARGET) $(BUILD)/dist/Libs/Picasso96/
 	cp $(PROMLIB_TARGET) $(BUILD)/dist/Libs/
-	cp tools/eg-load $(BUILD)/dist/
+	cp tools/eg-load dist/Install $(BUILD)/dist/
 	$(PYTHON) tools/make_card_icon.py \
 		$(BUILD)/dist/Devs/Monitors/Evergreen.info $(ICON_TOOLTYPES)
 

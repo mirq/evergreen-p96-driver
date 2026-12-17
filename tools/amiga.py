@@ -2,7 +2,7 @@
 """Host helper for the real A4000: deploy to PI0: and drive tfpi-mcp over SSH.
 
 Works when the `amiga` MCP server is disconnected; every call goes through
-`ssh mirek@raspberrypi.local tfpi-mcp call <tool> '<json>'`.
+`ssh mirek@a314.local tfpi-mcp call <tool> '<json>'`.
 
   amiga.py deploy <local-dir> <share-subdir>   copy a tree to PI0:<subdir>
   amiga.py run "<AmigaDOS command>" [-t SEC]   run, print output, exit rc
@@ -17,7 +17,7 @@ import shlex
 import subprocess
 import sys
 
-PI = "mirek@raspberrypi.local"
+PI = "mirek@a314.local"  # same host the amiga MCP proxy uses
 SHARE = "/home/mirek/a314shared"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", PI]
 
