@@ -63,6 +63,7 @@ Shell windows so the Workbench can move.
 | `SMALLFILL=<bytes>` | 0 | fills smaller than this stay in software |
 | `PLANAR=NO` | on | planar-to-chunky blits stay in software |
 | `TEXT=NO` | on | template (text) blits stay in software |
+| `LINES=NO` | on | lines stay in software |
 | `SYNC=YES` | no | every engine operation completes before returning (diagnostics) |
 | `RESERVEVRAM=<MB>` | 0 | VRAM kept from Picasso96 for a 3D driver |
 | `HWSPRITE=NO` | on | software mouse pointer (Prometheus.card ToolType) |
@@ -81,11 +82,13 @@ Shell windows so the Workbench can move.
 | `egdma` | allocate DMA memory through prometheus.library and check it |
 | `eg3ddemo` | 3D hand-off API: textured triangles through an indirect buffer |
 | `p96screen <depth> <s> [test\|ref]` | Picasso96 screen; `test` runs all acceleration checks |
+| `egstats [RESET] [BENCH] [BUS]` | the running driver's per-hook counters (engine or software); `BENCH` times RectFill, patterns, lines, scrolling, text and blits on a 1024x768 screen |
 | `rtgpresent` | return code 5 if the Workbench is not on an RTG screen |
 | `wbmode <w> <h> <d> \| LIST` | Workbench mode into `ENV:` only |
 
 The hardware tools re-initialise the engine: run them without the monitor
-loaded (or reboot afterwards).
+loaded (or reboot afterwards). `egstats`, `p96screen`, `p2ctest`, `wbmode`
+and `rtgpresent` work with the running driver.
 
 ## Recovery
 

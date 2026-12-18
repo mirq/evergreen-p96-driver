@@ -1,7 +1,23 @@
 # Changelog
 
-## Unreleased
+## 1.2 (18.12.2026)
 
+- Evergreen.chip 1.2: every Picasso96 drawing hook that Radeon9200.chip
+  accelerates now runs on the engine. P96Speed (1024x768x16, 68060/50):
+  RectFill 3307 -> 5042, RectFill Pattern 2388 -> 3171, Draw 1829 -> 3140,
+  ScrollRaster 306 -> 507, BlitBitMap 3457 -> 5155, PutText 2338 -> 2899 op/s
+  (docs/05-performance.md).
+- Area patterns (RectFill with SetAfPt) on the engine: a 1-bit texture
+  repeated by a pattern shader.
+- Solid lines on the engine, pixel-exact with rtg.library's Bresenham
+  (also clipped lines). `LINES=NO` keeps them in software.
+- Much lower cost per operation: the fence goes with each operation and
+  WaitBlitter polls it, lean draw packets, cached render target and
+  texture, linear-aligned render targets, templates uploaded as they are.
+  Templates use the engine from 96 px (JAM2) / 160 px (JAM1).
+- Fixed: copies and text could run with the texture sampler a 3D client
+  had left behind.
+- New tool `egstats`: per-hook counters and quick benchmarks.
 - prometheus.library 4.8 checks all buses and bridge windows when allocating
   PCI address space, avoiding overlap between PPC RAM and Radeon VRAM.
 - Added `eguvd`, an optional diagnostic for Cedar's video decoder.

@@ -11,9 +11,11 @@ Zorro III PCI bridge, developed and tested on an A4000 with a 68060.
 - 8, 15, 16 and 32-bit screens in the 68k's own byte order: the CRTC swaps
   while scanning out, so neither rtg.library nor programs swap anything.
 - 2D acceleration on the 3D engine (Evergreen has no 2D engine): fills,
-  inversions, copies and all minterms, after the X.Org EXA code; command ring,
+  inversions, copies and all minterms, area patterns, text and other
+  templates, planar-to-chunky blits and solid lines (pixel-exact with
+  rtg.library's own Bresenham), after the X.Org EXA code; command ring,
   indirect buffers, vertices and textures all run big-endian
-  (`docs/04-endianness.md`).
+  (`docs/04-endianness.md`, `docs/05-performance.md`).
 - 64x64 ARGB hardware mouse pointer.
 - Early DMA arena for other PCI cards (sound, network) before the monitor
   loads, as with the Radeon 9200 and GeForce 7200 drivers.
@@ -30,6 +32,7 @@ Needs prometheus.library 4.7 or later (4.8 included; fixes the bridge register B
 | `docs/02-install.md` | installing, ToolTypes, tools, recovery |
 | `docs/03-3d-handoff.md` | what a 3D driver can rely on, the API |
 | `docs/04-endianness.md` | the big-endian pipeline, measured |
+| `docs/05-performance.md` | 2D performance: P96Speed against Radeon9200.chip, where the time goes |
 | `Agents.md` | working rules for this repository |
 
 ## Building
