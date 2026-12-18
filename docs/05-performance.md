@@ -27,6 +27,15 @@ the OS, not the driver.
 | MoveWindow | 336 | 453 | 333 | 357 | | 3694 |
 | CON-Output | 360 | 450 | 454 | 467 | | 938 |
 
+1.6 (one P96Speed run, `docs/p96speed/2026-12-18-fill-block.txt`): RectFill
+7884, Draw Hor/Ver 9443, ScrollRaster 555 / 554, SizeWindow 94; the other
+rows are within run-to-run noise of 1.5 (MoveWindow alone read 357, 410 and
+344 in three runs). It sends only the state that differs when the kind of
+operation or the target changes, and writes a fill on an unchanged target as
+one pre-built 16-dword block. Per call, measured with `egstats STUB`: the
+time is now mostly the driver's own hook (fill 34 us, pattern 88, line 110,
+blit 138, text 164), waiting for the GPU is 10-20 us.
+
 1.5 skips rtg.library's wait right after each engine operation (the GPU
 finishes a large fill while the CPU runs on; `LAZYSYNC=NO` turns it off).
 For Text, BltBitMap and Draw the Radeon 9200 rows are out of reach here:

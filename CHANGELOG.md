@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6 (18.12.2026)
 
 - A change between operation types (fill, copy, text, line) and between
   drawing targets sends only the registers that differ: a ScrollRaster is
