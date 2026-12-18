@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3 (18.12.2026)
+
+- Lines drawn on a thin strip along the line instead of its bounding box:
+  P96Speed Draw 3140 -> 5514 op/s.
+- Area patterns reuse the last upload and texture binding: RectFill
+  Pattern 3171 -> 3806.
+- Text and planar blits through a 1-bit texture region bound once:
+  PutText 2899 -> 3341.
+- Blits remember the last two bitmaps: BlitBitMap 5155 -> 5584.
+- docs/05-performance.md: P96Speed with empty hooks (the ceiling on a
+  given machine) and the cost floor of the command ring behind Prometheus.
+- egstats: RECORD (what a program draws), NULLHOOKS (ceiling), MOVEWIN.
+
 ## 1.2 (18.12.2026)
 
 - Evergreen.chip 1.2: every Picasso96 drawing hook that Radeon9200.chip

@@ -4,36 +4,37 @@
 
 This A4000: 68060/50, Kickstart 40.70, Prometheus, Radeon HD 5450. The
 Radeon 9200 column is a different A4000 (68LC060/50, OS 3.2) with
-Radeon9200.chip, from a colleague's photo; the Intuition rows depend on the
-OS version as much as on the driver (see below), so compare those with care.
+Radeon9200.chip, from a colleague's photo. "Ceiling" is P96Speed on this
+machine with every drawing hook replaced by an empty function (`egstats
+NULLHOOKS`): what a driver that takes no time at all would score here. Where
+the Radeon 9200 figure is near or above it, the rest of the difference is
+the OS, not the driver.
 
-| Test | 1.1 | 1.2 | Radeon 9200 |
-|---|---:|---:|---:|
-| RectFill | 3307 | 5042 | 6411 |
-| RectFill Pattern | 2388 | 3171 | 6124 |
-| WritePixel | 66306 | 131981 | 137888 |
-| WriteChunkyPixels | 125 | 125 | 135 |
-| WritePixelArray8 | 125 | 125 | 134 |
-| WritePixelLine8 | 8376 | 8537 | 9153 |
-| DrawEllipse | 5758 | 5687 | 6452 |
-| DrawCircle | 6700 | 6737 | 7602 |
-| Draw | 1829 | 3140 | 14126 |
-| Draw Hor/Ver | 6231 | 8233 | 21274 |
-| ScrollRaster X / Y | 306 / 306 | 507 / 507 | 505 / 521 |
-| PutText | 2338 | 2899 | 9737 |
-| BlitBitMap | 3457 | 5155 | 13652 |
-| BlitBitMapRastPort | 2425 | 3421 | 10584 |
-| BitMapScale | 42 | 42 | 57 |
-| OpenWindow | 62 | 66 | 103 |
-| MoveWindow | 336 | 453 | 3694 |
-| SizeWindow | 71 | 115 | 230 |
-| CON-Output | 360 | 450 | 938 |
-| ScreenToFront | 19 | 19 | 60 |
+| Test | 1.1 | 1.2 | 1.3 | Ceiling here | Radeon 9200 |
+|---|---:|---:|---:|---:|---:|
+| RectFill | 3307 | 5042 | 4826 | 25752 | 6411 |
+| RectFill Pattern | 2388 | 3171 | 3806 | 24979 | 6124 |
+| WritePixel | 66306 | 131981 | 132159 | | 137888 |
+| WritePixelLine8 | 8376 | 8537 | 8506 | | 9153 |
+| DrawEllipse | 5758 | 5687 | 5870 | | 6452 |
+| DrawCircle | 6700 | 6737 | 6808 | | 7602 |
+| Draw | 1829 | 3140 | 5514 | 28430 | 14126 |
+| Draw Hor/Ver | 6231 | 8233 | 8090 | 28692 | 21274 |
+| ScrollRaster X / Y | 306 / 306 | 507 / 507 | 498 / 499 | | 505 / 521 |
+| PutText | 2338 | 2899 | 3341 | 11774 | 9737 |
+| BlitBitMap | 3457 | 5155 | 5584 | 16499 | 13652 |
+| BlitBitMapRastPort | 2425 | 3421 | 3416 | 9125 | 10584 |
+| MoveWindow | 336 | 453 | 333 | | 3694 |
+| CON-Output | 360 | 450 | 454 | | 938 |
 
-The 1.1 column is the build before this work with the same settings; the
-1.1 release on a 68040/37 with OS 3.2 (also from the photo) showed RectFill
-Pattern 23, Draw 1392 and ScrollRaster 1 op/s, because patterns and lines
-were not accelerated. Reports: `docs/p96speed/`.
+What P96Speed draws (`egstats RECORD` while a test runs): RectFill and the
+pattern fill average 86,000 pixels per rectangle, Draw's lines 883 pixels,
+BltBitMap copies 64x64 from a bitmap to the screen, PutText templates of
+about 1200 pixels (a string of ~19 characters).
+
+The 1.1 release on a 68040/37 with OS 3.2 (also from the photo) showed
+RectFill Pattern 23, Draw 1392 and ScrollRaster 1 op/s, because patterns
+and lines were not accelerated. Reports: `docs/p96speed/`.
 
 ## Where the time goes
 
@@ -72,17 +73,28 @@ and solid lines (a line shader that keeps exactly the pixels of rtg.library's
 Bresenham, long lines in up to four pieces). Render targets with a 64-pixel
 pitch are linear-aligned (fills 1.7x faster than linear-general).
 
-## What is left
+## The floor of a command-ring driver behind Prometheus
 
-- Lines (Draw 3140 vs 14126): the shader runs over the line's box; the
-  Radeon 9200 has a 2D line engine.
-- Text, blits and fills are at ~60 us per operation plus GPU time; the
-  Radeon 9200 needs ~25 us for its few MMIO register writes. Through the
-  ring and the Prometheus bridges the floor is the ~20 us of bus traffic.
-- Intuition rows: with all fill and copy hooks replaced by empty functions,
-  a window move here still takes ~4.6 ms (`egstats MOVEWIN`): Kickstart
-  40.70's layers and Intuition, not the driver. OS 3.2 machines are faster
-  there.
+Every engine operation crosses the Zorro III bus: ~30 writes at ~0.66 us
+(ring packets, vertices), two reads at ~2.3 us (commit, fence) and the GPU's
+end-of-pipe latency of ~20 us before WaitBlitter may return. A 64x64 copy
+including that wait costs ~70 us, a 4x4 fill ~60 us (`egstats BUS`). The
+Radeon 9200 has a 2D engine programmed with a few direct register writes
+and needs ~15-25 us for a small operation. The HD 5450 has no 2D engine, so
+for small operations the gap stays; for large ones the GPU's fill rate
+(~1.1 Gpixel/s at 16 and 32 bits, linear surfaces) decides.
+
+What 1.3 changed on top of 1.2:
+
+- Lines: the line shader runs on a strip two steps wide around the line
+  instead of its bounding box.
+- Patterns: the last pattern's upload and texture binding are reused.
+- Templates and planar blits: 1-bit rows go to a 1 MB region bound once as
+  a texture; a draw only moves the row coordinate.
+- Surface lookups cached for two bitmaps (a blit's source and destination).
+
+Tried and dropped: a lighter end-of-pipe event (no measurable change),
+linear-aligned copy sources (slower than linear-general).
 
 ## Checking a build
 

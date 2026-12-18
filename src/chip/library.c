@@ -8,13 +8,13 @@
 #include "chip.h"
 
 #define LIB_VERSION 1
-#define LIB_REVISION 2
+#define LIB_REVISION 3
 
 #define USED __attribute__((used))
 
 static const char LibName[] = EG_CHIP_NAME;
-static const char LibIdString[] = "Evergreen.chip 1.2 (18.12.2026)\r\n";
-static const char VerTag[] USED = "\0$VER: Evergreen.chip 1.2 (18.12.2026)";
+static const char LibIdString[] = "Evergreen.chip 1.3 (18.12.2026)\r\n";
+static const char VerTag[] USED = "\0$VER: Evergreen.chip 1.3 (18.12.2026)";
 
 static struct EgChipBase *LibOpen(__REGA6(struct EgChipBase *base));
 static LONG LibClose(__REGA6(struct EgChipBase *base));

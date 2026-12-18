@@ -21,7 +21,7 @@ import subprocess
 import time
 import sys
 
-PI = "mirek@a314.local"  # same host the amiga MCP proxy uses
+PI = "mirek@192.168.100.60"  # the TF Pi (a314.local by mDNS, which drops out at times)
 SHARE = "/home/mirek/a314shared"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", PI]
 
@@ -80,6 +80,20 @@ def install(local):
             got = amiga_size(dest)
             print("%-40s %s (%d bytes)" % (dest, "ok" if got == want else "WRONG, has %d" % got, want))
             bad += got != want
+        # the size cannot tell two builds of the same length apart: compare
+        # the version string too (Version FILE reads the file, not the
+        # library in memory)
+        want_ver = ""
+        with open(os.path.join(local, INSTALLED["SYS:Libs/Picasso96/Evergreen.chip"]), "rb") as f:
+            data = f.read()
+            i = data.find(b"$VER: ")
+            if i >= 0:
+                want_ver = data[i + 6:data.index(b"\0", i)].decode("latin-1").split(" (")[0]
+        out = call("amiga_run", {"command": "Version FILE SYS:Libs/Picasso96/Evergreen.chip",
+                                 "timeout": 20}).get("output", "")
+        if want_ver and want_ver not in out:
+            print("Evergreen.chip version on SYS: is %r, the build is %r" % (out.strip(), want_ver))
+            bad += 1
         if bad:
             print("INSTALL FAILED: SYS: does not hold this build")
             return 20

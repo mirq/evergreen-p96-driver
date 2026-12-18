@@ -258,6 +258,21 @@ static void Bus(void)
         }
     }
     {
+        /* a P96Speed BltBitMap: 64x64 from one bitmap onto another */
+        struct EgSurf src = { Board->PrivOffset + EG_PRIV_UPLOAD, 128, 64, 64, 2, {0} };
+        struct EgSurf dst = { Board->PrivOffset + EG_PRIV_UPLOAD + 0x100000, 2048, 1024, 256,
+                              2, {0} };
+        ULONG d0 = Board->Cp.Dwords;
+        ReadEClock(&a);
+        for (i = 0; i < 1000; ++i) {
+            eg_draw_copy(&Board->Draw, &src, 0, 0, &dst, (WORD)(i & 511), 64, 64, 64, 0xCC);
+            eg_cp_sync(&Board->Cp);
+        }
+        ReadEClock(&b);
+        printf("64x64 copy+sync    %7lu ns, %lu dwords\n", Ns(&a, &b, 1000),
+               (unsigned long)((Board->Cp.Dwords - d0) / 1000));
+    }
+    {
         /* GPU copy speed: 1000x440 within the upload area */
         struct EgSurf big = { Board->PrivOffset + EG_PRIV_UPLOAD, 2048, 1024, 900, 2, {0} };
         ReadEClock(&a);
