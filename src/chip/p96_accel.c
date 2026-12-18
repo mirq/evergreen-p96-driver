@@ -108,12 +108,22 @@ static BOOL Ready(struct EgBoard *board)
 static BOOL Take(struct BoardInfo *bi, struct EgBoard *board)
 {
     struct ExecBase *SysBase = bi->ExecBase;
+    if (board)
+        board->JustDrew = 0;
     return Ready(board) && AttemptSemaphore(&board->EngineLock);
 }
 
+/* LAZYSYNC: rtg.library calls WaitBlitter right after every hook, which
+ * makes each graphics call wait for the GPU before returning (stricter than
+ * the native blitter, which runs on after RectFill returns until someone
+ * calls WaitBlit). With the ToolType, that one call is skipped: the GPU
+ * finishes while the CPU runs on, and every other WaitBlitter (the next
+ * graphics call, ReadPixel, LockBitMap, the program's WaitBlit) still
+ * waits. */
 static void Give(struct BoardInfo *bi, struct EgBoard *board)
 {
     struct ExecBase *SysBase = bi->ExecBase;
+    board->JustDrew = board->AccelPending;
     ReleaseSemaphore(&board->EngineLock);
 }
 
@@ -124,6 +134,7 @@ void EgIdle(struct EgBoard *board)
 
     if (!board)
         return;
+    board->JustDrew = 0;
     if (!board->AccelPending) {
         EG_STAT(board, EG_IDLE_FREE);
         return;
@@ -848,8 +859,13 @@ static void ASM EgBlitPlanar2Direct(__REGA0(struct BoardInfo *bi),
 
 static void ASM EgWaitBlitter(__REGA0(struct BoardInfo *bi))
 {
-    EG_STAT(EgGetBoard(bi), EG_WAITBLITTER);
-    EgIdle(EgGetBoard(bi));
+    struct EgBoard *board = EgGetBoard(bi);
+    EG_STAT(board, EG_WAITBLITTER);
+    if (board && board->Opt.LazySync && board->JustDrew) {
+        board->JustDrew = 0;          /* rtg.library's sync right after a hook */
+        return;
+    }
+    EgIdle(board);
 }
 
 static BOOL ASM EgFreeCardMemHook(__REGA0(struct BoardInfo *bi), __REGA1(APTR mem))

@@ -49,7 +49,8 @@ struct EgOptions {
     UBYTE NoPlanar;      /* PLANAR=NO: planar blits in software */
     UBYTE NoTemplate;    /* TEXT=NO: templates (text) in software */
     UBYTE NoLine;        /* LINES=NO: lines in software */
-    UBYTE Pad[2];
+    UBYTE LazySync;      /* LAZYSYNC=YES: skip the wait right after each hook */
+    UBYTE Pad[1];
 };
 
 /* Per-hook counters (tools/egstats): Hw = engine, Sw = rtg.library's
@@ -97,7 +98,8 @@ struct EgBoard {
     UBYTE Initialized, AccelReady, AccelPending, ModeSet;
     UBYTE InSoftware;     /* inside an rtg.library software routine */
     UBYTE Locked3D;       /* a 3D client holds the engine */
-    UBYTE Pad3[2];
+    UBYTE JustDrew;       /* engine work queued by the hook that just returned */
+    UBYTE Pad3[1];
     struct SignalSemaphore EngineLock;
     ULONG LastFence;
     ULONG CursorOffset;

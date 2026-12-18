@@ -64,6 +64,7 @@ Shell windows so the Workbench can move.
 | `PLANAR=NO` | on | planar-to-chunky blits stay in software |
 | `TEXT=NO` | on | template (text) blits stay in software |
 | `LINES=NO` | on | lines stay in software |
+| `LAZYSYNC=YES` | no | skip rtg.library's wait right after each engine operation (the GPU finishes while the CPU runs on; every other wait stays): RectFill +5%, ScrollRaster +10% in egstats; experimental |
 | `SYNC=YES` | no | every engine operation completes before returning (diagnostics) |
 | `RESERVEVRAM=<MB>` | 0 | VRAM kept from Picasso96 for a 3D driver |
 | `HWSPRITE=NO` | on | software mouse pointer (Prometheus.card ToolType) |

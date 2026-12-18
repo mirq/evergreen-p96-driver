@@ -390,6 +390,61 @@ static void NullHooks(ULONG secs)
     printf("hooks restored after %lu s\n", (unsigned long)secs);
 }
 
+/* CALLERS: where WaitBlitter is called from while the BENCH tests run
+ * (return addresses, and whether the driver had engine work pending) */
+#define CALLER_SLOTS 32
+ULONG CallerPc[CALLER_SLOTS], CallerCnt[CALLER_SLOTS], CallerBusy[CALLER_SLOTS];
+APTR OrigWaitHook;
+ULONG *PendingFlag;     /* &Board->AccelPending as a long-aligned address */
+__asm__(
+    "\t.globl _RecWaitHook\n"
+    "_RecWaitHook:\n"
+    "\tmovem.l d0-d2/a1,-(sp)\n"
+    "\tmove.l 16(sp),d0\n"          /* return address */
+    "\tlea _CallerPc,a1\n"
+    "\tmoveq #31,d1\n"
+    "1:\ttst.l (a1)\n"
+    "\tbeq.s 2f\n"
+    "\tcmp.l (a1),d0\n"
+    "\tbeq.s 3f\n"
+    "\taddq.l #4,a1\n"
+    "\tdbra d1,1b\n"
+    "\tbra.s 4f\n"
+    "2:\tmove.l d0,(a1)\n"
+    "3:\tmove.l a1,d2\n"
+    "\tsub.l #_CallerPc,d2\n"
+    "\tlea _CallerCnt,a1\n"
+    "\taddq.l #1,0(a1,d2.l)\n"
+    "\tmove.l _PendingFlag,a1\n"
+    "\ttst.b (a1)\n"
+    "\tbeq.s 4f\n"
+    "\tlea _CallerBusy,a1\n"
+    "\taddq.l #1,0(a1,d2.l)\n"
+    "4:\tmovem.l (sp)+,d0-d2/a1\n"
+    "\tmove.l _OrigWaitHook,-(sp)\n"
+    "\trts\n");
+void RecWaitHook(void);
+
+static void Callers(ULONG secs, ULONG depth)
+{
+    struct BoardInfo *bi = ((struct EgChipBase *)Board->Base)->BoardInfo;
+    int k;
+    PendingFlag = (ULONG *)&Board->AccelPending;
+    OrigWaitHook = (APTR)bi->WaitBlitter;
+    Forbid();
+    bi->WaitBlitter = (void *)RecWaitHook;
+    Permit();
+    Bench(secs, depth);
+    Forbid();
+    bi->WaitBlitter = OrigWaitHook;
+    Permit();
+    Delay(100);
+    printf("WaitBlitter callers (return address, calls, with engine work pending):\n");
+    for (k = 0; k < CALLER_SLOTS && CallerPc[k]; ++k)
+        printf("  %08lx %8lu %8lu\n", (unsigned long)CallerPc[k],
+               (unsigned long)CallerCnt[k], (unsigned long)CallerBusy[k]);
+}
+
 /* MOVEWIN: what a window move costs and which hooks it uses */
 static void MoveWin(ULONG secs)
 {
@@ -639,8 +694,8 @@ static void Dump(void)
 
 int main(void)
 {
-    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N,BUS/S,DUMP/S,STUB/S,LINES/S,MOVEWIN/S,RECORD/S,NULLHOOKS/S";
-    LONG args[11] = { 0 };
+    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N,BUS/S,DUMP/S,STUB/S,LINES/S,MOVEWIN/S,RECORD/S,NULLHOOKS/S,CALLERS/S";
+    LONG args[12] = { 0 };
     struct timerequest tr;
     struct RDArgs *rd = ReadArgs((CONST_STRPTR)tmpl, args, NULL);
     struct Library *chip;
@@ -667,7 +722,9 @@ int main(void)
     memset(&tr, 0, sizeof(tr));
     if (OpenDevice((CONST_STRPTR)"timer.device", UNIT_ECLOCK, (struct IORequest *)&tr, 0) == 0)
         TimerBase = tr.tr_node.io_Device;
-    if (args[10])
+    if (args[11])
+        Callers(args[2] ? *(ULONG *)args[2] : 1UL, args[3] ? *(ULONG *)args[3] : 16UL);
+    else if (args[10])
         NullHooks(args[2] ? *(ULONG *)args[2] : 15UL);
     else if (args[9])
         Record(args[2] ? *(ULONG *)args[2] : 13UL);
