@@ -241,14 +241,21 @@ static void Bus(void)
     }
     {
         /* GPU fill speed: 1000x900 at 16 bits in the upload area (1.8 MB) */
-        struct EgSurf big = { Board->PrivOffset + EG_PRIV_UPLOAD, 2048, 1024, 900, 2, {0} };
-        ReadEClock(&a);
-        for (i = 0; i < 100; ++i) {
-            eg_draw_fill(&Board->Draw, &big, 0, 0, 1000, 900, i, 0xCC);
-            eg_cp_sync(&Board->Cp);
+        static const UBYTE bpps[3] = { 1, 2, 4 };
+        int q;
+        for (q = 0; q < 3; ++q) {
+            /* 1024 x 512 pixels fit the 2 MB upload area at 32 bits */
+            struct EgSurf big = { Board->PrivOffset + EG_PRIV_UPLOAD, 1024UL * bpps[q],
+                                  1024, 512, bpps[q], {0} };
+            ReadEClock(&a);
+            for (i = 0; i < 50; ++i) {
+                eg_draw_fill(&Board->Draw, &big, 0, 0, 1024, 512, i, 0xCC);
+                eg_cp_sync(&Board->Cp);
+            }
+            ReadEClock(&b);
+            printf("1024x512 fill+sync %u bpp %7lu ns (%lu Mpix/s)\n", bpps[q] * 8,
+                   Ns(&a, &b, 50), (unsigned long)(524288000UL / (Ns(&a, &b, 50) / 1000)));
         }
-        ReadEClock(&b);
-        printf("1000x900 fill+sync %7lu ns\n", Ns(&a, &b, 100));
     }
     {
         /* GPU copy speed: 1000x440 within the upload area */
@@ -324,6 +331,33 @@ static void Record(ULONG secs)
                    (unsigned long)RecCnt[k], (unsigned long)(RecCnt[k] / secs),
                    (unsigned long)(RecArea[k] / RecCnt[k]));
     PrintStats("during", TRUE);
+}
+
+/* NULLHOOKS: every drawing hook an empty function for SECS seconds (the
+ * screen shows garbage): what another program scores with a driver that
+ * takes no time at all, the ceiling on this machine */
+static void NullHooks(ULONG secs)
+{
+    struct BoardInfo *bi = ((struct EgChipBase *)Board->Base)->BoardInfo;
+    APTR *slot[7] = { (APTR *)&bi->FillRect, (APTR *)&bi->BlitRect,
+                      (APTR *)&bi->BlitRectNoMaskComplete, (APTR *)&bi->BlitTemplate,
+                      (APTR *)&bi->BlitPattern, (APTR *)&bi->DrawLine,
+                      (APTR *)&bi->InvertRect };
+    APTR old[7];
+    int k;
+
+    Forbid();
+    for (k = 0; k < 7; ++k) {
+        old[k] = *slot[k];
+        *slot[k] = (APTR)EmptyHook;
+    }
+    Permit();
+    Delay(secs * 50);
+    Forbid();
+    for (k = 0; k < 7; ++k)
+        *slot[k] = old[k];
+    Permit();
+    printf("hooks restored after %lu s\n", (unsigned long)secs);
 }
 
 /* MOVEWIN: what a window move costs and which hooks it uses */
@@ -575,8 +609,8 @@ static void Dump(void)
 
 int main(void)
 {
-    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N,BUS/S,DUMP/S,STUB/S,LINES/S,MOVEWIN/S,RECORD/S";
-    LONG args[10] = { 0 };
+    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N,BUS/S,DUMP/S,STUB/S,LINES/S,MOVEWIN/S,RECORD/S,NULLHOOKS/S";
+    LONG args[11] = { 0 };
     struct timerequest tr;
     struct RDArgs *rd = ReadArgs((CONST_STRPTR)tmpl, args, NULL);
     struct Library *chip;
@@ -603,7 +637,9 @@ int main(void)
     memset(&tr, 0, sizeof(tr));
     if (OpenDevice((CONST_STRPTR)"timer.device", UNIT_ECLOCK, (struct IORequest *)&tr, 0) == 0)
         TimerBase = tr.tr_node.io_Device;
-    if (args[9])
+    if (args[10])
+        NullHooks(args[2] ? *(ULONG *)args[2] : 15UL);
+    else if (args[9])
         Record(args[2] ? *(ULONG *)args[2] : 13UL);
     else if (args[8])
         MoveWin(args[2] ? *(ULONG *)args[2] : 2UL);

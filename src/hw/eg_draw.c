@@ -68,6 +68,13 @@ static ULONG I2F(LONG n)
     return s | ((top + 127) << 23) | (m & 0x007fffffUL);
 }
 
+/* n / 2^shift as a float (exact: only the exponent moves) */
+static ULONG I2FShift(LONG n, UBYTE shift)
+{
+    ULONG f = I2F(n);
+    return f ? f - ((ULONG)shift << 23) : 0;
+}
+
 static RADEONInfoPtr Info(struct EgDraw *d)
 {
     return (RADEONInfoPtr)d->Info;
@@ -359,7 +366,8 @@ static void Shaders(struct EgDraw *d, UBYTE pipe)
  * (MiniGL expects it 0 when it takes the ring: eg_draw_handoff). Primitive
  * and index type are set once. 6 dwords per draw, then the fence.
  */
-static void Finish(struct EgDraw *d, ULONG vbGpu, ULONG vbBytes, ULONG vtxSize)
+static void FinishPrim(struct EgDraw *d, ULONG vbGpu, ULONG vbBytes, ULONG vtxSize,
+                       UBYTE prim)
 {
     RADEONInfoPtr info = Info(d);
     ScrnInfoPtr pScrn = info;
@@ -390,15 +398,20 @@ static void Finish(struct EgDraw *d, ULONG vbGpu, ULONG vbBytes, ULONG vtxSize)
         d->VtxStride = vtxSize;
         d->VtxGen = d->StreamGen;
     }
+    /* DrawState: the primitive type set now, 0 unknown */
     if (!d->DrawState) {
-        BEGIN_BATCH(7);
-        EREG(VGT_PRIMITIVE_TYPE, DI_PT_RECTLIST);
+        BEGIN_BATCH(4);
         PACK3(IT_INDEX_TYPE, 1);
         E32(IT_INDEX_TYPE_SWAP_MODE(ENDIAN_8IN32) | DI_INDEX_SIZE_16_BIT);
         PACK3(IT_NUM_INSTANCES, 1);
         E32(1);
         END_BATCH();
-        d->DrawState = 1;
+    }
+    if (d->DrawState != prim) {
+        BEGIN_BATCH(3);
+        EREG(VGT_PRIMITIVE_TYPE, prim);
+        END_BATCH();
+        d->DrawState = prim;
     }
     base = (vbGpu - streamGpu) >> (vtxSize == 16 ? 4 : 3);   /* strides 8, 16 */
     BEGIN_BATCH(6);
@@ -418,6 +431,11 @@ static void Finish(struct EgDraw *d, ULONG vbGpu, ULONG vbBytes, ULONG vtxSize)
     PADD(d, 5, t);
     d->CbDirty = 1;
     d->Ops++;
+}
+
+static void Finish(struct EgDraw *d, ULONG vbGpu, ULONG vbBytes, ULONG vtxSize)
+{
+    FinishPrim(d, vbGpu, vbBytes, vtxSize, DI_PT_RECTLIST);
 }
 
 /* Before a 3D client takes the ring: the state it expects from us */
@@ -683,10 +701,9 @@ BOOL eg_draw_line(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
     WORD left = x < x1 ? x : x1, top = y < y1 ? y : y1;
     WORD w = (WORD)((x < x1 ? x1 - x : x - x1) + 1);
     WORD h = (WORD)((y < y1 ? y1 - y : y - y1) + 1);
-    ULONG base, xoff, pitch, rows, vgpu, cgpu, k, n, j;
+    ULONG base, xoff, pitch, rows, vgpu, cgpu, k;
     LONG yoff;
     volatile ULONG *v, *c;
-    static const UBYTE cx[3] = { 0, 0, 1 }, cy[3] = { 0, 1, 1 };
 
     if (!d->Ready || d->Cp->Dead ||
         !Place(d, s, left, top, w, h, &base, &xoff, &yoff, &pitch, &rows))
@@ -711,36 +728,33 @@ BOOL eg_draw_line(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
     END_BATCH();
     d->ConstGpu = 0;            /* fill and expand constants are not bound now */
     d->ExpGpu = 0;
-    /* Long sloped lines: the shader runs over the whole box, so the line is
-     * cut into up to 4 pieces along the major axis, each with the box of its
-     * own pixels (a 45-degree line of 600 pixels: 360k -> 90k shaded pixels
-     * for 24 more vertex longs). The step functions below are the line's,
-     * so the pieces join exactly. */
-    n = 1 + (ULONG)minor / 128;
-    if (n > 4)
-        n = 4;
-    v = Stream(d, 48 * n, &vgpu);
-    for (j = 0; j < n; ++j) {
-        ULONG a0 = j * ((ULONG)len + 1) / n, a1 = (j + 1) * ((ULONG)len + 1) / n - 1;
-        ULONG b0 = (r0 + a0 * twoS) / twoL, b1 = (r0 + a1 * twoS) / twoL;
-        LONG mx0 = xMajor ? x + sx * (LONG)a0 : x + sx * (LONG)b0;
-        LONG mx1 = xMajor ? x + sx * (LONG)a1 : x + sx * (LONG)b1;
-        LONG my0 = xMajor ? y + sy * (LONG)b0 : y + sy * (LONG)a0;
-        LONG my1 = xMajor ? y + sy * (LONG)b1 : y + sy * (LONG)a1;
-        LONG l = mx0 < mx1 ? mx0 : mx1, t = my0 < my1 ? my0 : my1;
-        LONG r = (mx0 < mx1 ? mx1 : mx0) + 1, b = (my0 < my1 ? my1 : my0) + 1;
-        for (k = 0; k < 3; ++k) {
-            LONG X = cx[k] ? r : l, Y = cy[k] ? b : t;
-            /* step index along x and y, x.5 at pixel centres */
-            LONG ax = sx > 0 ? X - x : x + 1 - X, ay = sy > 0 ? Y - y : y + 1 - Y;
-            volatile ULONG *vv = v + (j * 3 + k) * 4;
-            vv[0] = I2F((LONG)xoff + X);
-            vv[1] = I2F(yoff + Y);
-            vv[2] = I2F(xMajor ? ax : ay);
-            vv[3] = I2F(xMajor ? ay : ax);
+    /* The shader keeps exactly the line's pixels, so it only has to run
+     * near the line: a strip 2 steps wide around it (Bresenham's pixel
+     * centres lie within half a step of the ideal line) instead of the box
+     * (P96Speed's lines average 883 pixels: ~1800 shaded pixels instead of
+     * a 300k box). In step space, 1/256 fixed point: a along the major axis
+     * from 0 to len+1, the centre line f(a) = (r0 + (a - 1/2)*twoS) / twoL. */
+    {
+        LONG A1 = ((LONG)len + 1) * 256, F0, F1, q, rr;
+        static const UBYTE ca[4] = { 0, 0, 1, 1 };
+        static const BYTE cb[4] = { -1, 1, -1, 1 };
+        F0 = (((LONG)r0 * 2 - (LONG)twoS) * 128) / (LONG)twoL;
+        q = (LONG)(((ULONG)len + 1) * twoS / twoL);
+        rr = (LONG)(((ULONG)len + 1) * twoS % twoL);
+        F1 = F0 + q * 256 + (rr * 256) / (LONG)twoL;
+        v = Stream(d, 64, &vgpu);
+        for (k = 0; k < 4; ++k) {
+            LONG a = ca[k] ? A1 : 0, b = (ca[k] ? F1 : F0) + cb[k] * 256;
+            LONG ma = xMajor ? a : b, mb = xMajor ? b : a;    /* along x, along y */
+            LONG X = sx > 0 ? x * 256L + ma : (x + 1) * 256L - ma;
+            LONG Y = sy > 0 ? y * 256L + mb : (y + 1) * 256L - mb;
+            v[k * 4 + 0] = I2FShift((LONG)xoff * 256 + X, 8);
+            v[k * 4 + 1] = I2FShift(yoff * 256 + Y, 8);
+            v[k * 4 + 2] = I2FShift(a, 8);
+            v[k * 4 + 3] = I2FShift(b, 8);
         }
     }
-    Finish(d, vgpu, 48 * n, 16);
+    FinishPrim(d, vgpu, 64, 16, DI_PT_TRISTRIP);
     return !d->Cp->Dead;
 }
 
@@ -939,12 +953,6 @@ BOOL eg_draw_expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
                   transparent, rop3, 3);
 }
 
-/* n / 2^shift as a float (exact: only the exponent moves) */
-static ULONG I2FShift(LONG n, UBYTE shift)
-{
-    ULONG f = I2F(n);
-    return f ? f - ((ULONG)shift << 23) : 0;
-}
 
 BOOL eg_draw_pattern(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
                      WORD w, WORD h, ULONG mono, UBYTE sizeLog2, UWORD xoff,
