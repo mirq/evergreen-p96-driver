@@ -258,6 +258,34 @@ static void Bus(void)
         }
     }
     {
+        /* GPU pattern fill speed: 1024x512 at 16 bits, an 8-row pattern */
+        struct EgSurf big = { Board->PrivOffset + EG_PRIV_UPLOAD, 2048, 1024, 512, 2, {0} };
+        ULONG gpu, r;
+        volatile ULONG *m = (volatile ULONG *)eg_draw_upload(&Board->Draw, 8 * 64, &gpu);
+        for (r = 0; r < 8; ++r)
+            m[r * 16] = (r & 1) ? 0x0f0f0000UL : 0xf0f00000UL;
+        ReadEClock(&a);
+        for (i = 0; i < 50; ++i) {
+            eg_draw_pattern(&Board->Draw, &big, 0, 0, 1024, 512, gpu, 3, 0, 0, i, ~i,
+                            FALSE, 0xCC);
+            eg_cp_sync(&Board->Cp);
+        }
+        ReadEClock(&b);
+        printf("1024x512 pattern+sync %7lu ns\n", Ns(&a, &b, 50));
+        {
+            ULONG d0 = Board->Cp.Dwords;
+            ReadEClock(&a);
+            for (i = 0; i < 1000; ++i) {
+                eg_draw_pattern(&Board->Draw, &big, (WORD)(i & 63), 0, 4, 4, gpu, 3, 0, 0, i,
+                                ~i, FALSE, 0xCC);
+                eg_cp_sync(&Board->Cp);
+            }
+            ReadEClock(&b);
+            printf("4x4 pattern+sync, new pens %7lu ns, %lu dwords\n", Ns(&a, &b, 1000),
+                   (unsigned long)((Board->Cp.Dwords - d0) / 1000));
+        }
+    }
+    {
         /* a P96Speed Draw: lines of ~880 pixels, slope ~0.6, new pen each */
         struct EgSurf big = { Board->PrivOffset + EG_PRIV_UPLOAD, 2048, 1024, 900, 2, {0} };
         ULONG d0 = Board->Cp.Dwords;
