@@ -361,6 +361,13 @@ static void Bus(void)
             ReadEClock(&b);
             printf("4x4 pattern+sync, new pens %7lu ns, %lu dwords\n", Ns(&a, &b, 1000),
                    (unsigned long)((Board->Cp.Dwords - d0) / 1000));
+            ReadEClock(&a);
+            for (i = 0; i < 1000; ++i)
+                eg_draw_pattern(&Board->Draw, &big, (WORD)(i & 63), 0, 4, 4, gpu, 3, 0, 0, 1,
+                                2, FALSE, 0xCC);
+            ReadEClock(&b);
+            eg_cp_idle(&Board->Cp);
+            printf("4x4 pattern queued, same pens: CPU alone %7lu ns\n", Ns(&a, &b, 1000));
         }
     }
     {
@@ -865,7 +872,7 @@ static void Stub(void)
     struct Screen *sc = OpenScreenTags(NULL, SA_DisplayID, id, SA_Width, 1024,
                                        SA_Height, 768, SA_Depth, 16, SA_Quiet, TRUE,
                                        SA_ShowTitle, FALSE, TAG_DONE);
-    static const int tests[] = { T_FILLTINY, T_FILL1PEN, T_TEXT, T_BLIT, T_LINE };
+    static const int tests[] = { T_FILLTINY, T_FILL1PEN, T_FILLPAT, T_TEXT, T_BLIT, T_LINE };
     unsigned i;
 
     if (!sc)
@@ -875,6 +882,7 @@ static void Stub(void)
         APTR *hook = tests[i] == T_TEXT ? (APTR *)&bi->BlitTemplate :
                      tests[i] == T_BLIT ? (APTR *)&bi->BlitRectNoMaskComplete :
                      tests[i] == T_LINE ? (APTR *)&bi->DrawLine :
+                     tests[i] == T_FILLPAT ? (APTR *)&bi->BlitPattern :
                                           (APTR *)&bi->FillRect;
         APTR old = *hook, oldWait = (APTR)bi->WaitBlitter;
         ULONG real = Rate(sc, tests[i]), empty, nowait, none = Rate(sc, T_NOP);
