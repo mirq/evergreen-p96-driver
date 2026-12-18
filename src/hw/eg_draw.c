@@ -571,17 +571,63 @@ BOOL eg_draw_fill(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
     LONG yoff;
     volatile ULONG *v;
 
-    ULONG pt;
+    ULONG pt, w0;
+    BOOL plain, newPen = FALSE;
 
     if (!d->Ready || d->Cp->Dead ||
         !Place(d, s, x, y, w, h, &base, &xoff, &yoff, &pitch, &rows))
         return FALSE;
     pt = PT(d);
+    /* Nothing changed since the last fill but the rectangle and perhaps the
+     * pen (same target, vertex binding): its ring block again with a new
+     * vertex base, constant block and fence sequence, instead of going
+     * through the emitters (36 -> 28 us on the 68060; the bus accesses
+     * alone are 18) */
+    if (d->Pipe == 1 && ((struct radeon_accel_state *)d->State)->XInited3D &&
+        base == d->RtBase && pitch == d->RtPitch && rows == d->RtH &&
+        s->Bpp == d->RtBpp && rop3 == d->RtRop &&
+        d->VtxStride == 8 && d->VtxGen == d->StreamGen &&
+        d->DrawState == DI_PT_RECTLIST && !(d->Cp->Wptr & 15) &&
+        ((d->StreamPos + 255) & ~255UL) + 256 + 24 <= d->StreamSize) {
+        BOOL same = d->ConstGpu && pen == d->ConstPen && s->Bpp == d->ConstBpp &&
+                    d->ConstGen == d->StreamGen;
+        if ((same ? (d->FillTmplOk & 1)
+                  : (d->FillTmplOk & 2) && d->ConstSyncGen == d->StreamGen && d->ConstSizeOk) &&
+            eg_cp_begin(d->Cp, 16)) {
+            ULONG x0 = I2F((LONG)(xoff + x)), y1 = I2F(y + yoff + h), cgpu = 0;
+            if (!same) {
+                PenConst(Stream(d, 256, &cgpu), pen, s->Bpp);
+                d->ConstGpu = cgpu;
+                d->ExpGpu = 0;
+                d->ConstPen = pen;
+                d->ConstBpp = s->Bpp;
+                d->ConstGen = d->StreamGen;
+            }
+            v = Stream(d, 24, &vgpu);
+            v[0] = x0;                        v[1] = I2F(y + yoff);
+            v[2] = x0;                        v[3] = y1;
+            v[4] = I2F((LONG)(xoff + x + w)); v[5] = y1;
+            d->BaseVtx = (vgpu - (d->Hw->VramGpuBase + d->StreamOff)) >> 3;
+            if (same)
+                eg_cp_block16(d->Cp, d->FillTmpl[0], 13, 2, d->BaseVtx, 2, d->BaseVtx, 10);
+            else
+                eg_cp_block16(d->Cp, d->FillTmpl[1], 16, 2, cgpu >> 8, 5, d->BaseVtx, 13);
+            d->CbDirty = 1;
+            d->Ops++;
+            return TRUE;
+        }
+    }
     Begin(d);
     Shaders(d, 1);
     Target(d, base, pitch, rows, s->Bpp, rop3);
+    w0 = d->Cp->Wptr;
+    plain = !(w0 & 15) && w0 == d->Cp->Committed && d->VtxStride == 8 &&
+            d->VtxGen == d->StreamGen && d->DrawState == DI_PT_RECTLIST &&
+            d->FillTmplOk != 3;
     if (!d->ConstGpu || pen != d->ConstPen || s->Bpp != d->ConstBpp ||
         d->ConstGen != d->StreamGen) {
+        newPen = d->ConstSyncGen == d->StreamGen && d->ConstSizeOk;
+        plain = plain && newPen;
         ULONG cgpu;
         volatile ULONG *c;
         c = Stream(d, 256, &cgpu);
@@ -600,7 +646,22 @@ BOOL eg_draw_fill(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
     v[2] = I2F((LONG)(xoff + x));     v[3] = I2F(y + yoff + h);
     v[4] = I2F((LONG)(xoff + x + w)); v[5] = I2F(y + yoff + h);
     PADD(d, 1, pt);
-    Finish(d, vgpu, 24, 8);
+    {
+        /* a fill that needed no state is exactly one 16-dword block (draw 6,
+         * fence 6, pad), with a new pen 15 dwords and a 1-dword pad: kept as
+         * the templates (their contents do not depend on the fill) */
+        ULONG k, f = d->Cp->FenceWptr - w0;
+        Finish(d, vgpu, 24, 8);
+        f = d->Cp->FenceWptr - w0;
+        if (plain && !d->Cp->Dead &&
+            d->Cp->Committed == ((w0 + 16) & (d->Cp->RingDw - 1)) &&
+            (f == 12 || (f == 15 && newPen))) {
+            ULONG *t = d->FillTmpl[f == 15];
+            for (k = 0; k < 16; ++k)
+                t[k] = d->Cp->Ring[w0 + k];
+            d->FillTmplOk |= f == 15 ? 2 : 1;
+        }
+    }
     return !d->Cp->Dead;
 }
 

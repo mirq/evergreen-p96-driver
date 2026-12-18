@@ -4,9 +4,11 @@
 
 - A change between operation types (fill, copy, text, line) and between
   drawing targets sends only the registers that differ: a ScrollRaster is
-  224 command words instead of 288. P96Speed against 1.5: MoveWindow
-  357 -> 410, SizeWindow 79 -> 90, ScrollRaster 518 -> 555, RectFill
-  6699 -> 7168 op/s.
+  224 command words instead of 288 (P96Speed 518 -> 555 op/s).
+- A fill on the same target as the fill before it (same or new pen) is
+  written as one pre-built 16-word block: P96Speed RectFill 6699 -> 7884,
+  Draw Hor/Ver 8322 -> 9443 op/s; a small same-pen fill takes 60 us per
+  call instead of 77.
 
 ## 1.5 (18.12.2026)
 

@@ -32,6 +32,8 @@ struct EgDraw {
     ULONG Wraps;        /* stream area wrapped (waits for the engine) */
     UBYTE Ready;
     UBYTE Pipe;             /* 0 unknown, 1 solid, 2 copy */
+    UBYTE FillTmplOk;       /* bit 0: FillTmpl[0] holds a fill's ring block, bit 1: [1] one with a new pen */
+    ULONG FillTmpl[2][16];
     UBYTE ShSynced;         /* shader cache flushed: bit 0 solid vs, 1 copy vs, 1 << (pipe + 1) ps */
     UBYTE SampWrap;         /* sampler 0: 0 unknown, 1 clamp, 2 wrap */
     UBYTE CbDirty;          /* colour buffer written since the last flush */

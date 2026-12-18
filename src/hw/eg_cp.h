@@ -53,6 +53,12 @@ BOOL eg_cp_begin(struct EgCp *cp, ULONG n);
  * overlap the emitter's work instead of a copy loop afterwards. */
 extern volatile ULONG *EgCpMirror;
 #endif
+/* One whole operation as a 16-dword block: t[0..n-1] as an earlier commit
+ * put them on the ring (state, draw, EOP fence, pad header), t[i1] and
+ * t[i2] replaced, the fence sequence at t[iseq] renewed; committed. The
+ * ring must be at a 16-dword boundary with room (eg_cp_begin(cp, 16)). */
+void eg_cp_block16(struct EgCp *cp, const ULONG *t, ULONG n, ULONG i1, ULONG v1,
+                   ULONG i2, ULONG v2, ULONG iseq);
 static __inline__ void eg_cp_out(struct EgCp *cp, ULONG v)
 {
     cp->Ring[cp->Wptr] = v;

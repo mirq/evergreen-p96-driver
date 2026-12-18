@@ -1,0 +1,44 @@
+ P96Speed 1.2 - ©`97-99 by Jens Langner
+.-----------------------------------------.
+| Computer......: Amiga 4000/AGA          |
+| CPU...........: 68060/50 MHz            |
+| OS / WB.......: V40.70/V45.1            |
+| SetPatch......: V44.14                  |
+| Chip/Fast.....: ~2.0MB/255.0MB          |
+| Graphics card.: NO GRAPHICS CARD        |
+| GFX system....: Picasso96 v             |
+| Resolution....: 1024 x 768 x 16         |
+| Depth/Colors..: 65536 colors            |
+| Testlength....: 13                      |
++-----------------------------------------+
+| Description...:                         |
+|               : ÿÿÿÿÿÿ                 |
+|               : ÿÿÿÿÿ                  |
+| Owner.........:                         |
+| E-Mail........:                         |
+`-----------------------------------------'
+.============= SPEEDRESULTS ==============.
+| RectFill()................   7884 op/s  |
+| RectFill() Pattern........   4843 op/s  |
+| WritePixel().............. 131184 op/s  |
+| WriteChunkyPixels().......    125 op/s  |
+| WritePixelArray8()........    125 op/s  |
+| WritePixelLine8().........   8333 op/s  |
+| DrawEllipse().............   5676 op/s  |
+| DrawCircle()..............   6510 op/s  |
+| Draw()....................   5697 op/s  |
+| Draw() Hor/Ver............   9443 op/s  |
+| ScrollRaster() X..........    555 op/s  |
+| ScrollRaster() Y..........    554 op/s  |
+| PutText().................   3331 op/s  |
+| BlitBitMap()..............   5379 op/s  |
+| BlitBitMapRastPort()......   3550 op/s  |
+| BitMapScale().............     42 op/s  |
+|--------------- Intuition ---------------|
+| OpenWindow()..............     68 op/s  |
+| MoveWindow()..............    344 op/s  |
+| SizeWindow()..............     94 op/s  |
+| CON-Output................    485 op/s  |
+| ScreenToFront()...........     19 op/s  |
+`========================================='
+

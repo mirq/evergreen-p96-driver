@@ -277,6 +277,29 @@ void eg_cp_commit(struct EgCp *cp)
     cp->Committed = cp->Wptr;
 }
 
+void eg_cp_block16(struct EgCp *cp, const ULONG *t, ULONG n, ULONG i1, ULONG v1,
+                   ULONG i2, ULONG v2, ULONG iseq)
+{
+    volatile ULONG *r = cp->Ring + cp->Wptr;
+    ULONG b[16], k;
+
+    for (k = 0; k < n; ++k)
+        b[k] = t[k];
+    b[i1] = v1;
+    b[i2] = v2;
+    b[iseq] = ++cp->Seq;
+    for (k = 0; k < n; ++k)
+        r[k] = b[k];
+    cp->FenceWptr = cp->Wptr + iseq + 2;
+    cp->Wptr = (cp->Wptr + 16) & (cp->RingDw - 1);
+    cp->Fenced = 1;
+    (void)r[n - 1];                             /* as eg_cp_commit */
+    eg_fast_wr32(cp->Hw, HDP_MEM_FLUSH, 1);
+    eg_fast_wr32(cp->Hw, CP_RB_WPTR, cp->Wptr);
+    cp->Dwords += 16;
+    cp->Committed = cp->Wptr;
+}
+
 void eg_cp_set_config(struct EgCp *cp, ULONG reg, ULONG v)
 {
     eg_cp_out(cp, PACKET3(PACKET3_SET_CONFIG_REG, 1));
