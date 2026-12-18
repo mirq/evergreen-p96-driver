@@ -451,12 +451,15 @@ void eg_draw_handoff(struct EgDraw *d)
     RADEONInfoPtr info = Info(d);
     ScrnInfoPtr pScrn = info;
 
-    if (!d->Ready || d->Cp->Dead || d->BaseVtx == 0)
+    /* only when a 2D draw moved it: after a 3D client (BaseVtx unknown,
+     * ~0) it is still 0 by the client's own contract. This ran on every
+     * Eg3DLock and cost GLQuake 13% (demo1 30.0 -> 26.0 fps) until
+     * 2026-12-18. No commit: the client's submission follows at once. */
+    if (!d->Ready || d->Cp->Dead || d->BaseVtx == 0 || d->BaseVtx == 0xffffffffUL)
         return;
     BEGIN_BATCH(3);
     EREG(SQ_VTX_BASE_VTX_LOC, 0);
     END_BATCH();
-    eg_cp_commit(d->Cp);
     d->BaseVtx = 0;
 }
 

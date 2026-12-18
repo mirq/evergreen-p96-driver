@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4 (18.12.2026)
+
+- Fixed: 1.2 and 1.3 made 3D clients 13% slower (GLQuake demo1 through
+  Evergreen MiniGL 30.0 -> 26.0 fps): the base vertex was reset with an extra
+  commit on every Eg3DLock. Back to 29.8 fps.
+- Constant uploads (new pens, line parameters, text colours): one
+  shader-cache sync per stream generation instead of one per upload.
+
 ## 1.3 (18.12.2026)
 
 - Lines drawn on a thin strip along the line instead of its bounding box:

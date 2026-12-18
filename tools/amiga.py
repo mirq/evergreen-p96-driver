@@ -97,10 +97,11 @@ def install(local):
         if bad:
             print("INSTALL FAILED: SYS: does not hold this build")
             return 20
-        # the filesystem keeps the new blocks in its buffers for a few
-        # seconds; a reboot right away lost a whole install (2026-12-18)
-        call("amiga_run", {"command": "Wait 8", "timeout": 20}, timeout=60)
-        print("flushed (waited 8 s): safe to reboot")
+        # the filesystem keeps the new blocks in its buffers; a reboot right
+        # away lost whole installs (2026-12-18, even after waiting 8 s).
+        # Write-protecting the volume makes it write everything out.
+        call("amiga_run", {"command": "Lock SYS: ON\nLock SYS: OFF", "timeout": 30}, timeout=60)
+        print("flushed (Lock SYS: ON/OFF): safe to reboot")
         return 0
     finally:
         subprocess.run(SSH + ["rm -rf %s" % shlex.quote("%s/%s" % (SHARE, stage))])

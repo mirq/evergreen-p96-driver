@@ -96,6 +96,14 @@ What 1.3 changed on top of 1.2:
 Tried and dropped: a lighter end-of-pipe event (no measurable change),
 linear-aligned copy sources (slower than linear-general).
 
+## 3D clients
+
+GLQuake (RadeonGL-GLQuake) demo1, 640x480x16, `-nosound`, through Evergreen
+MiniGL 29.1, this boot setup (no MuFastROM, no NonSerial VRAM mapping):
+1.1 30.0 fps; 1.2 and 1.3 26.0-26.4 (a base-vertex reset with its own commit
+on every Eg3DLock, found by bisecting); 1.4 29.8 / 29.7. During demo1 the 2D
+hooks run 263 fills and 3 blits.
+
 ## Checking a build
 
 ```
