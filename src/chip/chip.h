@@ -48,7 +48,8 @@ struct EgOptions {
     UBYTE Sync;          /* SYNC=YES: every engine operation completes before returning */
     UBYTE NoPlanar;      /* PLANAR=NO: planar blits in software */
     UBYTE NoTemplate;    /* TEXT=NO: templates (text) in software */
-    UBYTE Pad[3];
+    UBYTE NoLine;        /* LINES=NO: lines in software */
+    UBYTE Pad[2];
 };
 
 /* Per-hook counters (tools/egstats): Hw = engine, Sw = rtg.library's

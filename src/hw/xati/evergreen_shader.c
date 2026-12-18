@@ -664,3 +664,114 @@ int evergreen_pattern_ps(RADEONChipFamily ChipSet, uint32_t* shader)
     (void)ChipSet;
     return expand_ps(shader, TEX_NORMALIZED);
 }
+
+/* line ps (local addition) -------------------------------------------------
+ * Picasso96 lines exactly as rtg.library's Bresenham draws them. The copy VS
+ * passes (a, b) = steps along the major and minor axis, x.5 at pixel
+ * centres; the pixel stays when 0 <= r0 + 2a*sD - 2b*lD < 2lD, i.e. the
+ * minor step b is floor((2(i0+a)sD + lD) / 2lD) - k0 for the line's origin.
+ * All values are integers below 2^24, exact in float.
+ * C0 = pen colour (as the solid ps), C1 = (2sD, r0, -2lD, 2lD).
+ */
+int evergreen_line_ps(RADEONChipFamily ChipSet, uint32_t* shader)
+{
+    int i = 0, c;
+
+    (void)ChipSet;
+    /* CF 0: everything in one ALU clause (14 instructions at slot 2),
+     * constant buffer 0 in kcache bank 0 */
+    shader[i++] = CF_ALU_DWORD0(ADDR(2), KCACHE_BANK0(0), KCACHE_BANK1(0),
+                                KCACHE_MODE0(SQ_CF_KCACHE_LOCK_1));
+    shader[i++] = CF_ALU_DWORD1(KCACHE_MODE1(SQ_CF_KCACHE_NOP), KCACHE_ADDR0(0),
+                                KCACHE_ADDR1(0), I_COUNT(14), ALT_CONST(0),
+                                CF_INST(SQ_CF_INST_ALU), WHOLE_QUAD_MODE(0), BARRIER(1));
+    /* CF 1: export R1 */
+    shader[i++] = CF_ALLOC_IMP_EXP_DWORD0(ARRAY_BASE(CF_PIXEL_MRT0), TYPE(SQ_EXPORT_PIXEL),
+                                          RW_GPR(1), RW_REL(ABSOLUTE), INDEX_GPR(0),
+                                          ELEM_SIZE(1));
+    shader[i++] = CF_ALLOC_IMP_EXP_DWORD1_SWIZ(SRC_SEL_X(SQ_SEL_X), SRC_SEL_Y(SQ_SEL_Y),
+                                               SRC_SEL_Z(SQ_SEL_Z), SRC_SEL_W(SQ_SEL_W),
+                                               BURST_COUNT(1), VALID_PIXEL_MODE(0),
+                                               END_OF_PROGRAM(1),
+                                               CF_INST(SQ_CF_INST_EXPORT_DONE), MARK(0),
+                                               BARRIER(1));
+    /* 2..5: R0.xy = INTERP_XY(param 0), as the expand ps */
+    for (c = 0; c < 4; ++c) {
+        static const int s0[4] = { ELEM_Y, ELEM_X, ELEM_Y, ELEM_X };
+        shader[i++] = ALU_DWORD0(SRC0_SEL(ALU_SRC_GPR_BASE + 0), SRC0_REL(ABSOLUTE),
+                                 SRC0_ELEM(s0[c]), SRC0_NEG(0),
+                                 SRC1_SEL(ALU_SRC_PARAM_BASE + 0), SRC1_REL(ABSOLUTE),
+                                 SRC1_ELEM(ELEM_X), SRC1_NEG(0), INDEX_MODE(SQ_INDEX_AR_X),
+                                 PRED_SEL(SQ_PRED_SEL_OFF), LAST(c == 3));
+        shader[i++] = ALU_DWORD1_OP2(SRC0_ABS(0), SRC1_ABS(0), UPDATE_EXECUTE_MASK(0),
+                                     UPDATE_PRED(0), WRITE_MASK(c < 2),
+                                     OMOD(SQ_ALU_OMOD_OFF), ALU_INST(SQ_OP2_INST_INTERP_XY),
+                                     BANK_SWIZZLE(SQ_ALU_VEC_210), DST_GPR(0),
+                                     DST_REL(ABSOLUTE), DST_ELEM(c), CLAMP(0));
+    }
+    /* 6, 7: R0.x = FLOOR(R0.x), R0.y = FLOOR(R0.y): the step indices a, b */
+    for (c = 0; c < 2; ++c) {
+        shader[i++] = ALU_DWORD0(SRC0_SEL(ALU_SRC_GPR_BASE + 0), SRC0_REL(ABSOLUTE),
+                                 SRC0_ELEM(c), SRC0_NEG(0),
+                                 SRC1_SEL(ALU_SRC_GPR_BASE + 0), SRC1_REL(ABSOLUTE),
+                                 SRC1_ELEM(c), SRC1_NEG(0), INDEX_MODE(SQ_INDEX_AR_X),
+                                 PRED_SEL(SQ_PRED_SEL_OFF), LAST(c == 1));
+        shader[i++] = ALU_DWORD1_OP2(SRC0_ABS(0), SRC1_ABS(0), UPDATE_EXECUTE_MASK(0),
+                                     UPDATE_PRED(0), WRITE_MASK(1), OMOD(SQ_ALU_OMOD_OFF),
+                                     ALU_INST(SQ_OP2_INST_FLOOR), BANK_SWIZZLE(SQ_ALU_VEC_012),
+                                     DST_GPR(0), DST_REL(ABSOLUTE), DST_ELEM(c), CLAMP(0));
+    }
+    /* 8: R0.z = MULADD(R0.x, C1.x, C1.y) = r0 + 2a*sD */
+    shader[i++] = ALU_DWORD0(SRC0_SEL(ALU_SRC_GPR_BASE + 0), SRC0_REL(ABSOLUTE),
+                             SRC0_ELEM(ELEM_X), SRC0_NEG(0),
+                             SRC1_SEL(ALU_SRC_KCACHE0_BASE + 1), SRC1_REL(ABSOLUTE),
+                             SRC1_ELEM(ELEM_X), SRC1_NEG(0), INDEX_MODE(SQ_INDEX_AR_X),
+                             PRED_SEL(SQ_PRED_SEL_OFF), LAST(1));
+    shader[i++] = ALU_DWORD1_OP3(SRC2_SEL(ALU_SRC_KCACHE0_BASE + 1), SRC2_REL(ABSOLUTE),
+                                 SRC2_ELEM(ELEM_Y), SRC2_NEG(0), ALU_INST(SQ_OP3_INST_MULADD),
+                                 BANK_SWIZZLE(SQ_ALU_VEC_012), DST_GPR(0), DST_REL(ABSOLUTE),
+                                 DST_ELEM(ELEM_Z), CLAMP(0));
+    /* 9: R0.w = MULADD(R0.y, C1.z, R0.z) = r0 + 2a*sD - 2b*lD */
+    shader[i++] = ALU_DWORD0(SRC0_SEL(ALU_SRC_GPR_BASE + 0), SRC0_REL(ABSOLUTE),
+                             SRC0_ELEM(ELEM_Y), SRC0_NEG(0),
+                             SRC1_SEL(ALU_SRC_KCACHE0_BASE + 1), SRC1_REL(ABSOLUTE),
+                             SRC1_ELEM(ELEM_Z), SRC1_NEG(0), INDEX_MODE(SQ_INDEX_AR_X),
+                             PRED_SEL(SQ_PRED_SEL_OFF), LAST(1));
+    shader[i++] = ALU_DWORD1_OP3(SRC2_SEL(ALU_SRC_GPR_BASE + 0), SRC2_REL(ABSOLUTE),
+                                 SRC2_ELEM(ELEM_Z), SRC2_NEG(0), ALU_INST(SQ_OP3_INST_MULADD),
+                                 BANK_SWIZZLE(SQ_ALU_VEC_012), DST_GPR(0), DST_REL(ABSOLUTE),
+                                 DST_ELEM(ELEM_W), CLAMP(0));
+    /* 10: KILLGT 0, R0.w (the pixel is below the line's step) */
+    shader[i++] = ALU_DWORD0(SRC0_SEL(SQ_ALU_SRC_0), SRC0_REL(ABSOLUTE),
+                             SRC0_ELEM(ELEM_X), SRC0_NEG(0),
+                             SRC1_SEL(ALU_SRC_GPR_BASE + 0), SRC1_REL(ABSOLUTE),
+                             SRC1_ELEM(ELEM_W), SRC1_NEG(0), INDEX_MODE(SQ_INDEX_AR_X),
+                             PRED_SEL(SQ_PRED_SEL_OFF), LAST(1));
+    shader[i++] = ALU_DWORD1_OP2(SRC0_ABS(0), SRC1_ABS(0), UPDATE_EXECUTE_MASK(0),
+                                 UPDATE_PRED(0), WRITE_MASK(0), OMOD(SQ_ALU_OMOD_OFF),
+                                 ALU_INST(SQ_OP2_INST_KILLGT), BANK_SWIZZLE(SQ_ALU_VEC_012),
+                                 DST_GPR(0), DST_REL(ABSOLUTE), DST_ELEM(ELEM_X), CLAMP(0));
+    /* 11: KILLGE R0.w, C1.w (above it) */
+    shader[i++] = ALU_DWORD0(SRC0_SEL(ALU_SRC_GPR_BASE + 0), SRC0_REL(ABSOLUTE),
+                             SRC0_ELEM(ELEM_W), SRC0_NEG(0),
+                             SRC1_SEL(ALU_SRC_KCACHE0_BASE + 1), SRC1_REL(ABSOLUTE),
+                             SRC1_ELEM(ELEM_W), SRC1_NEG(0), INDEX_MODE(SQ_INDEX_AR_X),
+                             PRED_SEL(SQ_PRED_SEL_OFF), LAST(1));
+    shader[i++] = ALU_DWORD1_OP2(SRC0_ABS(0), SRC1_ABS(0), UPDATE_EXECUTE_MASK(0),
+                                 UPDATE_PRED(0), WRITE_MASK(0), OMOD(SQ_ALU_OMOD_OFF),
+                                 ALU_INST(SQ_OP2_INST_KILLGE), BANK_SWIZZLE(SQ_ALU_VEC_012),
+                                 DST_GPR(0), DST_REL(ABSOLUTE), DST_ELEM(ELEM_X), CLAMP(0));
+    /* 12..15: R1 = C0 */
+    for (c = 0; c < 4; ++c) {
+        shader[i++] = ALU_DWORD0(SRC0_SEL(ALU_SRC_KCACHE0_BASE + 0), SRC0_REL(ABSOLUTE),
+                                 SRC0_ELEM(c), SRC0_NEG(0),
+                                 SRC1_SEL(ALU_SRC_GPR_BASE + 0), SRC1_REL(ABSOLUTE),
+                                 SRC1_ELEM(c), SRC1_NEG(0), INDEX_MODE(SQ_INDEX_AR_X),
+                                 PRED_SEL(SQ_PRED_SEL_OFF), LAST(c == 3));
+        shader[i++] = ALU_DWORD1_OP2(SRC0_ABS(0), SRC1_ABS(0), UPDATE_EXECUTE_MASK(0),
+                                     UPDATE_PRED(0), WRITE_MASK(1), OMOD(SQ_ALU_OMOD_OFF),
+                                     ALU_INST(SQ_OP2_INST_MOV), BANK_SWIZZLE(SQ_ALU_VEC_012),
+                                     DST_GPR(1), DST_REL(ABSOLUTE), DST_ELEM(c), CLAMP(1));
+    }
+    return i;
+}

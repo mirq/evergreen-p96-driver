@@ -20,6 +20,7 @@
 #define COPY_PS  1536
 #define EXPAND_PS 2048
 #define PATTERN_PS 2560
+#define LINE_PS 3072
 #define SHADER_BYTES 2560
 
 const UBYTE eg_bitrev[256] = {
@@ -81,11 +82,11 @@ static void WriteShaders(struct EgDraw *d, ULONG off)
 {
     uint32_t buf[128];
     volatile ULONG *dst = (volatile ULONG *)(d->Hw->Vram + off);
-    static const int place[6] = { SOLID_VS, SOLID_PS, COPY_VS, COPY_PS, EXPAND_PS,
-                                  PATTERN_PS };
+    static const int place[7] = { SOLID_VS, SOLID_PS, COPY_VS, COPY_PS, EXPAND_PS,
+                                  PATTERN_PS, LINE_PS };
     int k, i, n;
 
-    for (k = 0; k < 6; ++k) {
+    for (k = 0; k < 7; ++k) {
         memset(buf, 0, sizeof(buf));
         switch (k) {
         case 0: n = evergreen_solid_vs(CHIP_FAMILY_CEDAR, buf); break;
@@ -93,7 +94,8 @@ static void WriteShaders(struct EgDraw *d, ULONG off)
         case 2: n = evergreen_copy_vs(CHIP_FAMILY_CEDAR, buf); break;
         case 3: n = evergreen_copy_ps(CHIP_FAMILY_CEDAR, buf); break;
         case 4: n = evergreen_expand_ps(CHIP_FAMILY_CEDAR, buf); break;
-        default: n = evergreen_pattern_ps(CHIP_FAMILY_CEDAR, buf); break;
+        case 5: n = evergreen_pattern_ps(CHIP_FAMILY_CEDAR, buf); break;
+        default: n = evergreen_line_ps(CHIP_FAMILY_CEDAR, buf); break;
         }
         /* buf holds cpu_to_le32() words: on the 68k a long write puts them
          * in memory little-endian, as the shader fetch expects */
@@ -301,7 +303,8 @@ static void Shaders(struct EgDraw *d, UBYTE pipe)
     vs_conf.stack_size = 0;
     evergreen_vs_setup(info, &vs_conf, RADEON_GEM_DOMAIN_VRAM);
     ps_conf.shader_addr = d->ShaderGpu + (pipe == 1 ? SOLID_PS : pipe == 2 ? COPY_PS :
-                                          pipe == 3 ? EXPAND_PS : PATTERN_PS);
+                                          pipe == 3 ? EXPAND_PS : pipe == 4 ? PATTERN_PS :
+                                          LINE_PS);
     ps_conf.shader_size = 512;
     ps_conf.num_gprs = pipe >= 3 ? 2 : 1;
     ps_conf.stack_size = 0;
@@ -454,6 +457,31 @@ static ULONG UnormF(LONG n, UBYTE bits)
     return v ? v | s : 0;
 }
 
+/* pen as raw pixel bits -> r, g, b, a floats in the target format's fields
+ * (ALU constants are read little-endian) */
+static void PenConst(volatile ULONG *c, ULONG pen, UBYTE bpp)
+{
+    ULONG r, g, b, a;
+    if (bpp == 1) {
+        r = g = b = 0;
+        a = eg_unorm8[pen & 0xff];
+    } else if (bpp == 2) {
+        r = eg_unorm5[(pen >> 11) & 31];
+        g = eg_unorm6[(pen >> 5) & 63];
+        b = eg_unorm5[pen & 31];
+        a = 0x3f800000UL;
+    } else {
+        a = eg_unorm8[(pen >> 24) & 0xff];
+        r = eg_unorm8[(pen >> 16) & 0xff];
+        g = eg_unorm8[(pen >> 8) & 0xff];
+        b = eg_unorm8[pen & 0xff];
+    }
+    c[0] = eg_swap32(r);
+    c[1] = eg_swap32(g);
+    c[2] = eg_swap32(b);
+    c[3] = eg_swap32(a);
+}
+
 BOOL eg_draw_fill(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
                   WORD w, WORD h, ULONG pen, UBYTE rop3)
 {
@@ -474,28 +502,10 @@ BOOL eg_draw_fill(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
     Target(d, base, pitch, rows, s->Bpp, rop3);
     if (!d->ConstGpu || pen != d->ConstPen || s->Bpp != d->ConstBpp ||
         d->ConstGen != d->StreamGen) {
-        ULONG cgpu, r, g, b, a;
+        ULONG cgpu;
         volatile ULONG *c;
-        /* pen as raw pixel bits, decomposed in the target format's fields */
-        if (s->Bpp == 1) {
-            r = g = b = 0;
-            a = eg_unorm8[pen & 0xff];
-        } else if (s->Bpp == 2) {
-            r = eg_unorm5[(pen >> 11) & 31];
-            g = eg_unorm6[(pen >> 5) & 63];
-            b = eg_unorm5[pen & 31];
-            a = 0x3f800000UL;
-        } else {
-            a = eg_unorm8[(pen >> 24) & 0xff];
-            r = eg_unorm8[(pen >> 16) & 0xff];
-            g = eg_unorm8[(pen >> 8) & 0xff];
-            b = eg_unorm8[pen & 0xff];
-        }
         c = Stream(d, 256, &cgpu);
-        c[0] = eg_swap32(r);   /* ALU constants are read little-endian */
-        c[1] = eg_swap32(g);
-        c[2] = eg_swap32(b);
-        c[3] = eg_swap32(a);
+        PenConst(c, pen, s->Bpp);
         /* constant buffer (evergreen_set_alu_consts without its in-place swap) */
         BEGIN_BATCH(7 + 3 + 3);
         PACK3(IT_SURFACE_SYNC, 4);
@@ -635,6 +645,74 @@ BOOL eg_draw_copy(struct EgDraw *d, const struct EgSurf *src, WORD sx, WORD sy,
     }
     return CopyOnce(d, sb, (LONG)(sxo + sx), sy + syo, sp, sr, db,
                     (LONG)(dxo + dx), dy + dyo, dp, dr, w, h, src->Bpp, rop3);
+}
+
+/*
+ * A line of len+1 pixels from (x, y) as rtg.library's Bresenham sets them
+ * (line ps): the bounding box is drawn and the shader keeps the pixels with
+ * 0 <= r0 + 2a*twoS/2 - 2b*twoL/2 < twoL, a = steps along the major axis
+ * (dx/dy its direction), b = steps along the minor axis, minor = the minor
+ * steps over the whole line. Values must stay below 2^24 (caller checks).
+ */
+BOOL eg_draw_line(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
+                  WORD len, WORD minor, BOOL xMajor, WORD sx, WORD sy,
+                  ULONG twoS, ULONG r0, ULONG twoL, ULONG pen, UBYTE rop3)
+{
+    RADEONInfoPtr info = Info(d);
+    ScrnInfoPtr pScrn = info;
+    WORD x1 = xMajor ? x + sx * len : x + sx * minor;
+    WORD y1 = xMajor ? y + sy * minor : y + sy * len;
+    WORD left = x < x1 ? x : x1, top = y < y1 ? y : y1;
+    WORD w = (WORD)((x < x1 ? x1 - x : x - x1) + 1);
+    WORD h = (WORD)((y < y1 ? y1 - y : y - y1) + 1);
+    ULONG base, xoff, pitch, rows, vgpu, cgpu, k;
+    LONG yoff, ax[2], ay[2], attr[3][2];
+    volatile ULONG *v, *c;
+    static const UBYTE cx[3] = { 0, 0, 1 }, cy[3] = { 0, 1, 1 };
+
+    if (!d->Ready || d->Cp->Dead ||
+        !Place(d, s, left, top, w, h, &base, &xoff, &yoff, &pitch, &rows))
+        return FALSE;
+    Begin(d);
+    Shaders(d, 5);
+    Target(d, base, pitch, rows, s->Bpp, rop3);
+    c = Stream(d, 256, &cgpu);
+    PenConst(c, pen, s->Bpp);
+    c[4] = eg_swap32(I2F((LONG)twoS));
+    c[5] = eg_swap32(I2F((LONG)r0));
+    c[6] = eg_swap32(I2F(-(LONG)twoL));
+    c[7] = eg_swap32(I2F((LONG)twoL));
+    BEGIN_BATCH(7 + 3 + 3);
+    PACK3(IT_SURFACE_SYNC, 4);
+    E32(SH_ACTION_ENA_bit);
+    E32(1);
+    E32(cgpu >> 8);
+    E32(10);
+    EREG(SQ_ALU_CONST_BUFFER_SIZE_PS_0, 1);
+    EREG(SQ_ALU_CONST_CACHE_PS_0, cgpu >> 8);
+    END_BATCH();
+    d->ConstGpu = 0;            /* fill and expand constants are not bound now */
+    d->ExpGpu = 0;
+    /* step index along x and y at the box edges, x.5 at pixel centres:
+     * left/right edge for x (ax), top/bottom edge for y (ay) */
+    ax[0] = sx > 0 ? left - x : x + 1 - left;
+    ax[1] = sx > 0 ? left + w - x : x + 1 - (left + w);
+    ay[0] = sy > 0 ? top - y : y + 1 - top;
+    ay[1] = sy > 0 ? top + h - y : y + 1 - (top + h);
+    for (k = 0; k < 3; ++k) {
+        LONG a = cx[k] ? ax[1] : ax[0], b = cy[k] ? ay[1] : ay[0];
+        attr[k][0] = xMajor ? a : b;
+        attr[k][1] = xMajor ? b : a;
+    }
+    v = Stream(d, 48, &vgpu);
+    for (k = 0; k < 3; ++k) {
+        v[k * 4 + 0] = I2F((LONG)xoff + left + (cx[k] ? w : 0));
+        v[k * 4 + 1] = I2F(yoff + top + (cy[k] ? h : 0));
+        v[k * 4 + 2] = I2F(attr[k][0]);
+        v[k * 4 + 3] = I2F(attr[k][1]);
+    }
+    Finish(d, vgpu, 48, 16);
+    return !d->Cp->Dead;
 }
 
 volatile UBYTE *eg_draw_upload(struct EgDraw *d, ULONG bytes, ULONG *gpu)

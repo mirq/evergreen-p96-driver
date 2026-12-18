@@ -434,11 +434,60 @@ static void ASM EgBlitPattern(__REGA0(struct BoardInfo *bi),
     SOFTWARE_LEAVE(board);
 }
 
+/*
+ * Solid lines exactly as rtg.library draws them (measured with egstats
+ * LINES, 2026-12-18): Length+1 pixels from (X, Y); at step i from the
+ * unclipped start (Xorigin, Yorigin) the minor axis has moved
+ * floor((2i*sDelta + lDelta) / (2*lDelta)) pixels, rounding half away from
+ * the start. The line shader draws the bounding box and keeps exactly those
+ * pixels. Dashed lines, INVERSVID, partial 8-bit masks and lines too long
+ * for exact float arithmetic stay in software.
+ */
+static BOOL LineDraw(struct EgBoard *board, const struct EgSurf *s,
+                     const struct Line *l)
+{
+    BOOL xMajor = l->Horizontal != 0;
+    WORD sx = l->dX < 0 ? -1 : 1, sy = l->dY < 0 ? -1 : 1;
+    LONG i0 = xMajor ? sx * ((LONG)l->X - (WORD)l->Xorigin)
+                     : sy * ((LONG)l->Y - (WORD)l->Yorigin);
+    ULONG sD = (UWORD)l->sDelta, lD = (UWORD)l->lDelta, len = l->Length;
+    ULONG t, k0, minor, pen = l->FgPen;
+    UBYTE rop = 0xCC;
+
+    if (l->LinePtrn != 0xffff || (l->DrawMode & INVERSVID) || !lD || sD > lD ||
+        i0 < 0 || i0 > 32767 || len > 16383 ||
+        len * 2 * sD + 2 * lD >= 0x01000000UL)
+        return FALSE;
+    if (l->DrawMode & COMPLEMENT) {
+        rop = 0x66;                                   /* S ^ D */
+        pen = s->Bpp == 1 ? 0xff : s->Bpp == 2 ? 0xffff : 0x00ffffffUL;
+    }
+    t = 2 * (ULONG)i0 * sD + lD;
+    k0 = t / (2 * lD);
+    minor = (t + 2 * len * sD) / (2 * lD) - k0;
+    return eg_draw_line(&board->Draw, s, l->X, l->Y, (WORD)len, (WORD)minor, xMajor,
+                        sx, sy, 2 * sD, t - k0 * 2 * lD, 2 * lD, pen, rop);
+}
+
 static void ASM EgDrawLine(__REGA0(struct BoardInfo *bi),
                            __REGA1(struct RenderInfo *ri), __REGA2(struct Line *l),
                            __REGD0(UBYTE mask), __REGD7(RGBFTYPE format))
 {
     struct EgBoard *board = EgGetBoard(bi);
+    struct EgSurf s;
+
+    if (board && l && !board->Opt.NoLine && Take(bi, board)) {
+        board->AccelPending = 1;    /* a partial attempt is waited for */
+        if (Surface(bi, ri, format, &s) && (mask == 0xff || s.Bpp != 1) &&
+            LineDraw(board, &s, l)) {
+            EG_STAT(board, EG_HW_LINE);
+            if (board->InSoftware || board->Opt.Sync)
+                EgIdle(board);
+            Give(bi, board);
+            return;
+        }
+        Give(bi, board);
+    }
     EG_STAT(board, EG_SW_LINE);
     SOFTWARE_ENTER(board);
     bi->DrawLineDefault(bi, ri, l, mask, format);

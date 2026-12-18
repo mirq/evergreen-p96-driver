@@ -243,6 +243,110 @@ static void Bus(void)
     (void)sink;
 }
 
+/* LINES: what rtg.library hands DrawLine for known lines, next to the
+ * pixels its software routine sets (semantics of struct Line) */
+struct Line LineCopy;
+ULONG LineCalls;
+APTR OrigLineHook;
+__asm__(
+    "\t.globl _RecLineHook\n"
+    "_RecLineHook:\n"
+    "\tmovem.l d0/a0-a1,-(sp)\n"
+    "\tlea _LineCopy,a0\n"
+    "\tmove.l a2,a1\n"
+    "\tmoveq #8,d0\n"
+    "1:\tmove.l (a1)+,(a0)+\n"
+    "\tdbra d0,1b\n"
+    "\taddq.l #1,_LineCalls\n"
+    "\tmovem.l (sp)+,d0/a0-a1\n"
+    "\tmove.l _OrigLineHook,-(sp)\n"
+    "\trts\n");
+void RecLineHook(void);
+
+static void Lines(void)
+{
+    static const WORD l[][4] = {
+        { 10, 10, 20, 13 }, { 20, 13, 10, 10 }, { 10, 10, 13, 20 }, { 13, 20, 10, 10 },
+        { 10, 10, 20, 10 }, { 10, 10, 10, 20 }, { 10, 10, 20, 20 }, { 10, 20, 20, 10 },
+        { 10, 10, 21, 12 }, { 10, 10, 17, 14 }, { 10, 10, 11, 10 }, { 10, 10, 10, 10 } };
+    struct BoardInfo *bi = ((struct EgChipBase *)Board->Base)->BoardInfo;
+    ULONG id = BestModeID(BIDTAG_NominalWidth, 640, BIDTAG_NominalHeight, 480,
+                          BIDTAG_Depth, 8, TAG_DONE);
+    struct Screen *sc = OpenScreenTags(NULL, SA_DisplayID, id, SA_Width, 640,
+                                       SA_Height, 480, SA_Depth, 8, SA_Quiet, TRUE,
+                                       SA_ShowTitle, FALSE, TAG_DONE);
+    struct RastPort *rp;
+    unsigned k;
+
+    if (!sc)
+        return;
+    rp = &sc->RastPort;
+    OrigLineHook = (APTR)bi->DrawLine;
+    Forbid();
+    bi->DrawLine = (void *)RecLineHook;
+    Permit();
+    for (k = 0; k < sizeof(l) / sizeof(l[0]); ++k) {
+        WORD x, y;
+        ULONG before = LineCalls;
+        SetAPen(rp, 0);
+        RectFill(rp, 0, 0, 40, 40);
+        SetAPen(rp, 1);
+        Move(rp, l[k][0], l[k][1]);
+        Draw(rp, l[k][2], l[k][3]);
+        WaitBlit();
+        printf("(%d,%d)-(%d,%d): ", l[k][0], l[k][1], l[k][2], l[k][3]);
+        if (LineCalls != before)
+            printf("X=%d Y=%d Len=%u dX=%d dY=%d sD=%d lD=%d 2SD-LD=%d ptrn=%04x shift=%u "
+                   "hor=%d mode=%u org=%u,%u\n   ", LineCopy.X, LineCopy.Y, LineCopy.Length,
+                   LineCopy.dX, LineCopy.dY, LineCopy.sDelta, LineCopy.lDelta,
+                   LineCopy.twoSDminusLD, LineCopy.LinePtrn, LineCopy.PatternShift,
+                   LineCopy.Horizontal, LineCopy.DrawMode, LineCopy.Xorigin, LineCopy.Yorigin);
+        else
+            printf("no DrawLine call\n   ");
+        for (y = 9; y <= 21; ++y)
+            for (x = 9; x <= 21; ++x)
+                if (ReadPixel(rp, x, y) == 1)
+                    printf(" %d,%d", x, y);
+        printf("\n");
+    }
+    {
+        /* clipped: the window's layer cuts the lines at its left/top edge */
+        static const WORD c[][4] = { { -5, 3, 25, 12 }, { 3, -5, 12, 25 }, { -7, 20, 25, 9 } };
+        struct Window *w = OpenWindowTags(NULL, WA_CustomScreen, (ULONG)sc, WA_Left, 100,
+                                          WA_Top, 100, WA_Width, 60, WA_Height, 60,
+                                          WA_Borderless, TRUE, WA_SimpleRefresh, TRUE,
+                                          TAG_DONE);
+        if (w) {
+            for (k = 0; k < sizeof(c) / sizeof(c[0]); ++k) {
+                WORD x, y;
+                ULONG before = LineCalls;
+                SetAPen(w->RPort, 0);
+                RectFill(w->RPort, 0, 0, 59, 59);
+                SetAPen(w->RPort, 1);
+                Move(w->RPort, c[k][0], c[k][1]);
+                Draw(w->RPort, c[k][2], c[k][3]);
+                WaitBlit();
+                printf("window (%d,%d)-(%d,%d): ", c[k][0], c[k][1], c[k][2], c[k][3]);
+                if (LineCalls != before)
+                    printf("X=%d Y=%d Len=%u dX=%d dY=%d sD=%d lD=%d 2SD-LD=%d hor=%d org=%u,%u\n   ",
+                           LineCopy.X, LineCopy.Y, LineCopy.Length, LineCopy.dX, LineCopy.dY,
+                           LineCopy.sDelta, LineCopy.lDelta, LineCopy.twoSDminusLD,
+                           LineCopy.Horizontal, LineCopy.Xorigin, LineCopy.Yorigin);
+                for (y = 0; y < 30; ++y)
+                    for (x = 0; x < 30; ++x)
+                        if (ReadPixel(w->RPort, x, y) == 1)
+                            printf(" %d,%d", x + 100, y + 100);
+                printf("\n");
+            }
+            CloseWindow(w);
+        }
+    }
+    Forbid();
+    bi->DrawLine = OrigLineHook;
+    Permit();
+    CloseScreen(sc);
+}
+
 /* STUB: rtg.library's own cost per call: the same RectFill / BltBitMap /
  * Text with the board's hook replaced by an empty function */
 static void EmptyHook(void) { }
@@ -328,8 +432,8 @@ static void Dump(void)
 
 int main(void)
 {
-    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N,BUS/S,DUMP/S,STUB/S";
-    LONG args[7] = { 0 };
+    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N,BUS/S,DUMP/S,STUB/S,LINES/S";
+    LONG args[8] = { 0 };
     struct timerequest tr;
     struct RDArgs *rd = ReadArgs((CONST_STRPTR)tmpl, args, NULL);
     struct Library *chip;
@@ -356,7 +460,9 @@ int main(void)
     memset(&tr, 0, sizeof(tr));
     if (OpenDevice((CONST_STRPTR)"timer.device", UNIT_ECLOCK, (struct IORequest *)&tr, 0) == 0)
         TimerBase = tr.tr_node.io_Device;
-    if (args[6])
+    if (args[7])
+        Lines();
+    else if (args[6])
         Stub();
     else if (args[5])
         Dump();

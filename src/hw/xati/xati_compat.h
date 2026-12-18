@@ -74,6 +74,7 @@ int evergreen_copy_vs(RADEONChipFamily ChipSet, uint32_t *shader);
 int evergreen_copy_ps(RADEONChipFamily ChipSet, uint32_t *shader);
 int evergreen_expand_ps(RADEONChipFamily ChipSet, uint32_t *shader);  /* local addition */
 int evergreen_pattern_ps(RADEONChipFamily ChipSet, uint32_t *shader);  /* local addition */
+int evergreen_line_ps(RADEONChipFamily ChipSet, uint32_t *shader);  /* local addition */
 
 
 #endif

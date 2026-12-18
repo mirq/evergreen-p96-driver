@@ -83,6 +83,7 @@ static void ParseOptions(struct EgOptions *opt, char **toolTypes)
     opt->Sync = 0;
     opt->NoPlanar = 0;
     opt->NoTemplate = 0;
+    opt->NoLine = 0;
     if ((v = Option(toolTypes, "PCFORMATS=")) && Upper(v[0]) == 'Y')
         opt->PcFormats = 1;
     if ((v = Option(toolTypes, "OUTPUT="))) {
@@ -104,6 +105,8 @@ static void ParseOptions(struct EgOptions *opt, char **toolTypes)
         opt->NoTemplate = 1;
     if ((v = Option(toolTypes, "PLANAR=")) && Upper(v[0]) == 'N')
         opt->NoPlanar = 1;
+    if ((v = Option(toolTypes, "LINES=")) && Upper(v[0]) == 'N')
+        opt->NoLine = 1;
     if ((v = Option(toolTypes, "SYNC=")) && Upper(v[0]) == 'Y')
         opt->Sync = 1;
     if ((v = Option(toolTypes, "SMALLFILL=")))

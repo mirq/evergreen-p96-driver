@@ -81,6 +81,10 @@ BOOL eg_draw_copy(struct EgDraw *d, const struct EgSurf *src, WORD sx, WORD sy,
 BOOL eg_draw_pattern(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
                      WORD w, WORD h, ULONG mono, UBYTE sizeLog2, UWORD xoff,
                      UWORD yoff, ULONG fg, ULONG bg, BOOL transparent, UBYTE rop3);
+/* rtg.library Bresenham line of len+1 pixels from (x, y); see eg_draw.c */
+BOOL eg_draw_line(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
+                  WORD len, WORD minor, BOOL xMajor, WORD sx, WORD sy,
+                  ULONG twoS, ULONG r0, ULONG twoL, ULONG pen, UBYTE rop3);
 volatile UBYTE *eg_draw_upload(struct EgDraw *d, ULONG bytes, ULONG *gpu);
 /* 1-bit texture (FMT_1, pitchBits per row, texW x texH texels, repeating)
  * expanded into w x h pixels at x,y: bit 1 = fg, bit 0 = bg or untouched
