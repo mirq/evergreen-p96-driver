@@ -30,7 +30,9 @@ static __inline__ ULONG Clock(struct EgBoard *board)
                       : "=m"(v) : "r"(TimerBase), "r"(&v) : "d0", "d1", "a0", "a1", "cc", "memory");
     return v.ev_lo;
 }
+#ifdef EG_PROFILE_DRAW
 static ULONG DrawClock(void *arg) { return Clock((struct EgBoard *)arg); }
+#endif
 #define PROF_BEGIN(board) ULONG prof0 = (board) ? Clock(board) : 0
 #define PROF_END(board, k) do { if (board) (board)->Time[k] += Clock(board) - prof0; } while (0)
 #else
@@ -366,12 +368,12 @@ static void ASM EgBlitTemplate(__REGA0(struct BoardInfo *bi),
     struct EgBoard *board = EgGetBoard(bi);
     struct EgSurf s;
 
-    /* measured 2026-11-21, ticks per 4096 calls, software -> engine:
-     * 8x8 JAM2 14 -> 48, 64x8 JAM2 88 -> 54, "P96Speed" JAM1 50 -> 64.
-     * An engine operation costs ~260 us fixed; rtg.library ~0.84 us/pixel
-     * for JAM2, ~0.45 for JAM1: the engine from 384 / 1024 pixels */
+    /* rtg.library: ~0.84 us/pixel for JAM2, ~0.45 for JAM1 (2026-11-21).
+     * An engine template cost ~260 us then; ~70 us with the upload since
+     * the per-operation work was cut (2026-12-18): the engine from 96 / 160
+     * pixels (was 384 / 1024) */
     if (board && t && !board->Opt.NoTemplate &&
-        (ULONG)w * (ULONG)h >= (((t->DrawMode & (JAM2 | COMPLEMENT)) == JAM2) ? 384UL : 1024UL) &&
+        (ULONG)w * (ULONG)h >= (((t->DrawMode & (JAM2 | COMPLEMENT)) == JAM2) ? 96UL : 160UL) &&
         Take(bi, board)) {
         board->AccelPending = 1;
         if (Surface(bi, ri, format, &s) && (mask == 0xff || s.Bpp != 1) &&
@@ -855,7 +857,7 @@ BOOL EgInitAcceleration(struct BoardInfo *bi)
         board->TimerBase = (struct Device *)FindName(&SysBase->DeviceList,
                                                      (CONST_STRPTR)"timer.device");
         Permit();
-#ifdef EG_PROFILE
+#ifdef EG_PROFILE_DRAW
         board->Draw.Clock = DrawClock;
         board->Draw.ClockArg = board;
 #endif

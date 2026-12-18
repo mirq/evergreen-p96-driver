@@ -112,6 +112,10 @@ HOST_CPPFLAGS := -Isrc/hw -Isrc/hw/atom -Isrc/hw/xati -Ihost
 ifeq ($(PROFILE),1)
 CHIP_CPPFLAGS += -DEG_PROFILE
 endif
+# PROFILE=2: also the sections inside eg_draw_fill (9 clock reads per fill)
+ifeq ($(PROFILE),2)
+CHIP_CPPFLAGS += -DEG_PROFILE -DEG_PROFILE_DRAW
+endif
 
 ifeq ($(DEBUG),1)
 CHIP_CPPFLAGS += -DDEBUG

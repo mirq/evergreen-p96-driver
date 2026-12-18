@@ -333,7 +333,7 @@ static void Shaders(struct EgDraw *d, UBYTE pipe)
     d->Pipe = pipe;
 }
 
-#ifdef EG_PROFILE
+#ifdef EG_PROFILE_DRAW
 #define PT(d) ((d)->Clock ? (d)->Clock((d)->ClockArg) : 0)
 #define PADD(d, k, t0) do { ULONG t1_ = PT(d); (d)->Prof[k] += t1_ - (t0); (t0) = t1_; } while (0)
 #else
@@ -674,8 +674,8 @@ BOOL eg_draw_line(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
     WORD left = x < x1 ? x : x1, top = y < y1 ? y : y1;
     WORD w = (WORD)((x < x1 ? x1 - x : x - x1) + 1);
     WORD h = (WORD)((y < y1 ? y1 - y : y - y1) + 1);
-    ULONG base, xoff, pitch, rows, vgpu, cgpu, k;
-    LONG yoff, ax[2], ay[2], attr[3][2];
+    ULONG base, xoff, pitch, rows, vgpu, cgpu, k, n, j;
+    LONG yoff;
     volatile ULONG *v, *c;
     static const UBYTE cx[3] = { 0, 0, 1 }, cy[3] = { 0, 1, 1 };
 
@@ -702,25 +702,36 @@ BOOL eg_draw_line(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
     END_BATCH();
     d->ConstGpu = 0;            /* fill and expand constants are not bound now */
     d->ExpGpu = 0;
-    /* step index along x and y at the box edges, x.5 at pixel centres:
-     * left/right edge for x (ax), top/bottom edge for y (ay) */
-    ax[0] = sx > 0 ? left - x : x + 1 - left;
-    ax[1] = sx > 0 ? left + w - x : x + 1 - (left + w);
-    ay[0] = sy > 0 ? top - y : y + 1 - top;
-    ay[1] = sy > 0 ? top + h - y : y + 1 - (top + h);
-    for (k = 0; k < 3; ++k) {
-        LONG a = cx[k] ? ax[1] : ax[0], b = cy[k] ? ay[1] : ay[0];
-        attr[k][0] = xMajor ? a : b;
-        attr[k][1] = xMajor ? b : a;
+    /* Long sloped lines: the shader runs over the whole box, so the line is
+     * cut into up to 4 pieces along the major axis, each with the box of its
+     * own pixels (a 45-degree line of 600 pixels: 360k -> 90k shaded pixels
+     * for 24 more vertex longs). The step functions below are the line's,
+     * so the pieces join exactly. */
+    n = 1 + (ULONG)minor / 128;
+    if (n > 4)
+        n = 4;
+    v = Stream(d, 48 * n, &vgpu);
+    for (j = 0; j < n; ++j) {
+        ULONG a0 = j * ((ULONG)len + 1) / n, a1 = (j + 1) * ((ULONG)len + 1) / n - 1;
+        ULONG b0 = (r0 + a0 * twoS) / twoL, b1 = (r0 + a1 * twoS) / twoL;
+        LONG mx0 = xMajor ? x + sx * (LONG)a0 : x + sx * (LONG)b0;
+        LONG mx1 = xMajor ? x + sx * (LONG)a1 : x + sx * (LONG)b1;
+        LONG my0 = xMajor ? y + sy * (LONG)b0 : y + sy * (LONG)a0;
+        LONG my1 = xMajor ? y + sy * (LONG)b1 : y + sy * (LONG)a1;
+        LONG l = mx0 < mx1 ? mx0 : mx1, t = my0 < my1 ? my0 : my1;
+        LONG r = (mx0 < mx1 ? mx1 : mx0) + 1, b = (my0 < my1 ? my1 : my0) + 1;
+        for (k = 0; k < 3; ++k) {
+            LONG X = cx[k] ? r : l, Y = cy[k] ? b : t;
+            /* step index along x and y, x.5 at pixel centres */
+            LONG ax = sx > 0 ? X - x : x + 1 - X, ay = sy > 0 ? Y - y : y + 1 - Y;
+            volatile ULONG *vv = v + (j * 3 + k) * 4;
+            vv[0] = I2F((LONG)xoff + X);
+            vv[1] = I2F(yoff + Y);
+            vv[2] = I2F(xMajor ? ax : ay);
+            vv[3] = I2F(xMajor ? ay : ax);
+        }
     }
-    v = Stream(d, 48, &vgpu);
-    for (k = 0; k < 3; ++k) {
-        v[k * 4 + 0] = I2F((LONG)xoff + left + (cx[k] ? w : 0));
-        v[k * 4 + 1] = I2F(yoff + top + (cy[k] ? h : 0));
-        v[k * 4 + 2] = I2F(attr[k][0]);
-        v[k * 4 + 3] = I2F(attr[k][1]);
-    }
-    Finish(d, vgpu, 48, 16);
+    Finish(d, vgpu, 48 * n, 16);
     return !d->Cp->Dead;
 }
 

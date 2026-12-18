@@ -271,7 +271,8 @@ void eg_cp_commit(struct EgCp *cp)
     (void)cp->Ring[(cp->Wptr - 1) & (cp->RingDw - 1)];
     eg_fast_wr32(hw, HDP_MEM_FLUSH, 1);
     eg_fast_wr32(hw, CP_RB_WPTR, cp->Wptr);
-    (void)eg_fast_rd32(hw, CP_RB_WPTR);
+    /* no read-back of WPTR: the posted write leaves in order, and the next
+     * fence or register read flushes it (one bridge round trip saved) */
     cp->Dwords += (cp->Wptr - cp->Committed) & (cp->RingDw - 1);
     cp->Committed = cp->Wptr;
 }

@@ -265,6 +265,44 @@ static void Bus(void)
     (void)sink;
 }
 
+/* MOVEWIN: what a window move costs and which hooks it uses */
+static void MoveWin(ULONG secs)
+{
+    ULONG id = BestModeID(BIDTAG_NominalWidth, 1024, BIDTAG_NominalHeight, 768,
+                          BIDTAG_Depth, 16, TAG_DONE);
+    struct Screen *sc = OpenScreenTags(NULL, SA_DisplayID, id, SA_Width, 1024,
+                                       SA_Height, 768, SA_Depth, 16, SA_Quiet, TRUE,
+                                       SA_ShowTitle, FALSE, TAG_DONE);
+    struct Window *w;
+    ULONG n = 0, t0, now;
+    WORD d = 1;
+
+    if (!sc)
+        return;
+    SetTaskPri(FindTask(NULL), 5);
+    w = OpenWindowTags(NULL, WA_CustomScreen, (ULONG)sc, WA_Left, 100, WA_Top, 100,
+                       WA_Width, 400, WA_Height, 300, WA_SmartRefresh, TRUE,
+                       WA_DragBar, TRUE, WA_Title, (ULONG)"egstats", TAG_DONE);
+    if (w) {
+        SetAPen(w->RPort, 2);
+        RectFill(w->RPort, 20, 20, 380, 280);
+        PrintStats("before", FALSE);
+        t0 = Ticks();
+        do {
+            MoveWindow(w, d, d);
+            d = -d;
+            ++n;
+            if ((n & 15) == 0)
+                WaitTOF();   /* let intuition catch up, as a drag does */
+            now = Ticks();
+        } while (now < t0 + secs * 50);
+        printf("MoveWindow     %7lu op/s  ", (unsigned long)(n * 50UL / (now - t0)));
+        PrintStats("", TRUE);
+        CloseWindow(w);
+    }
+    CloseScreen(sc);
+}
+
 /* LINES: what rtg.library hands DrawLine for known lines, next to the
  * pixels its software routine sets (semantics of struct Line) */
 struct Line LineCopy;
@@ -454,8 +492,8 @@ static void Dump(void)
 
 int main(void)
 {
-    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N,BUS/S,DUMP/S,STUB/S,LINES/S";
-    LONG args[8] = { 0 };
+    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N,BUS/S,DUMP/S,STUB/S,LINES/S,MOVEWIN/S";
+    LONG args[9] = { 0 };
     struct timerequest tr;
     struct RDArgs *rd = ReadArgs((CONST_STRPTR)tmpl, args, NULL);
     struct Library *chip;
@@ -482,7 +520,9 @@ int main(void)
     memset(&tr, 0, sizeof(tr));
     if (OpenDevice((CONST_STRPTR)"timer.device", UNIT_ECLOCK, (struct IORequest *)&tr, 0) == 0)
         TimerBase = tr.tr_node.io_Device;
-    if (args[7])
+    if (args[8])
+        MoveWin(args[2] ? *(ULONG *)args[2] : 2UL);
+    else if (args[7])
         Lines();
     else if (args[6])
         Stub();
