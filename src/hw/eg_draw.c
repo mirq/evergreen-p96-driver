@@ -245,6 +245,8 @@ static void Begin(struct EgDraw *d)
         evergreen_set_screen_scissor(info, 0, 0, 16384, 16384);
         evergreen_set_window_scissor(info, 0, 0, 16384, 16384);
         d->Pipe = 0;
+        d->ShSynced = 0;
+        d->SampWrap = 0;
         d->RtBase = d->TexBase = 0xffffffffUL;
         d->ConstGpu = 0;
         d->ExpGpu = 0;
@@ -291,6 +293,8 @@ static void Target(struct EgDraw *d, ULONG base, ULONG pitch, ULONG h,
     /* linear aligned (64-pixel pitch) renders faster than linear general */
     cb.array_mode = (pitch & 63) ? 0 : 1;
     cb.non_disp_tiling = 1;
+    /* the first target after a state reset sets everything */
+    cb.lean = d->RtBase != 0xffffffffUL;
     evergreen_set_render_target(info, &cb, RADEON_GEM_DOMAIN_VRAM);
     d->RtBase = base;
     d->RtPitch = pitch;
@@ -304,9 +308,15 @@ static void Shaders(struct EgDraw *d, UBYTE pipe)
     RADEONInfoPtr info = Info(d);
     shader_config_t vs_conf, ps_conf;
 
-    if (d->Pipe == pipe)
+    UBYTE old = d->Pipe, vsBit = pipe == 1 ? 1 : 2, psBit = (UBYTE)(1U << (pipe + 1));
+
+    if (old == pipe)
         return;
-    {
+    /* Only what differs from the pipe set now (a fill between two texts sent
+     * all of it twice, ~45 dwords each way): the kill bit, the vertex shader
+     * and interpolant (solid against the rest), the pixel shader, the
+     * sampler's wrap mode; each shader's cache flush once per state reset. */
+    if (!old || (old >= 3) != (pipe >= 3)) {
         ScrnInfoPtr pScrn = info;
         /* the expand shader kills transparent pixels */
         BEGIN_BATCH(3);
@@ -317,11 +327,17 @@ static void Shaders(struct EgDraw *d, UBYTE pipe)
     }
     CLEAR(vs_conf);
     CLEAR(ps_conf);
+    if (!old || (old == 1) != (pipe == 1)) {
+    vs_conf.no_sync = (d->ShSynced & vsBit) != 0;
     vs_conf.shader_addr = d->ShaderGpu + (pipe == 1 ? SOLID_VS : COPY_VS);
     vs_conf.shader_size = 512;
     vs_conf.num_gprs = 2;
     vs_conf.stack_size = 0;
     evergreen_vs_setup(info, &vs_conf, RADEON_GEM_DOMAIN_VRAM);
+    evergreen_set_spi(info, 0, pipe == 1 ? 0 : 1);
+    }
+    ps_conf.no_sync = (d->ShSynced & psBit) != 0;
+    d->ShSynced |= vsBit | psBit;
     ps_conf.shader_addr = d->ShaderGpu + (pipe == 1 ? SOLID_PS : pipe == 2 ? COPY_PS :
                                           pipe == 3 ? EXPAND_PS : pipe == 4 ? PATTERN_PS :
                                           LINE_PS);
@@ -334,12 +350,10 @@ static void Shaders(struct EgDraw *d, UBYTE pipe)
     /* the sampler and the texcoord interpolant belong to the textured
      * pipes (they used to be set for the solid pipe only, so copies and
      * expands ran with whatever a 3D client had left in sampler 0) */
-    if (pipe == 1)
-        evergreen_set_spi(info, 0, 0);
-    else {
+    if (pipe != 1 && d->SampWrap != (pipe == 4 ? 2 : 1)) {
         /* resource 0 is not touched by a pipe change: d->TexBase stays */
         tex_sampler_t samp;
-        evergreen_set_spi(info, 0, 1);
+        d->SampWrap = pipe == 4 ? 2 : 1;
         CLEAR(samp);
         samp.id = 0;
         /* pattern: normalized coordinates, the 16 x 2^n texture repeats */

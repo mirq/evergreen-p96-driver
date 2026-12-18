@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- A change between operation types (fill, copy, text, line) and between
+  drawing targets sends only the registers that differ: a ScrollRaster is
+  224 command words instead of 288. P96Speed against 1.5: MoveWindow
+  357 -> 410, SizeWindow 79 -> 90, ScrollRaster 518 -> 555, RectFill
+  6699 -> 7168 op/s.
+
 ## 1.5 (18.12.2026)
 
 - rtg.library waits for the GPU right after every engine operation; that

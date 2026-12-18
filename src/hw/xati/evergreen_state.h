@@ -92,6 +92,7 @@ typedef struct {
     int rop;
     int blend_enable;
     uint32_t blendcntl;
+    int lean;   /* Evergreen.chip: only what differs between our targets */
     struct radeon_bo *bo;
     struct radeon_surface *surface;
 } cb_config_t;
@@ -105,6 +106,7 @@ typedef struct {
     int dx10_clamp;
     int clamp_consts;
     int export_mode;
+    int no_sync;   /* Evergreen.chip: shader cache already flushed for this shader */
     int uncached_first_inst;
     int single_round;
     int double_round;

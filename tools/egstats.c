@@ -221,6 +221,80 @@ static void Bus(void)
     ReadEClock(&b);
     printf("register read     %7lu ns\n", Ns(&a, &b, 4096));
     ReadEClock(&a);
+    for (i = 0; i < 4096; ++i)
+        eg_fast_wr32(hw, 0x8500 /* SCRATCH_REG0 */, i);
+    ReadEClock(&b);
+    printf("register write    %7lu ns (scratch)\n", Ns(&a, &b, 4096));
+    ReadEClock(&a);
+    for (i = 0; i < 4096; ++i)
+        eg_fast_wr32(hw, 0x5480 /* HDP_MEM_FLUSH */, 1);
+    ReadEClock(&b);
+    printf("register write    %7lu ns (HDP flush)\n", Ns(&a, &b, 4096));
+    ReadEClock(&a);
+    for (i = 0; i < 4096; ++i) {     /* as a commit: VRAM write, read-back, register write */
+        vram[i & 1023] = i;
+        sink += vram[i & 1023];
+        eg_fast_wr32(hw, 0x8500, i);
+    }
+    ReadEClock(&b);
+    printf("write+readback+regwrite %7lu ns\n", Ns(&a, &b, 4096));
+    ReadEClock(&a);
+    for (i = 0; i < 4096; ++i) {     /* a write right after a register write */
+        eg_fast_wr32(hw, 0x8500, i);
+        vram[i & 1023] = i;
+    }
+    ReadEClock(&b);
+    printf("regwrite+VRAM write %7lu ns\n", Ns(&a, &b, 4096));
+    {
+        struct ExecBase *SysBase = *(struct ExecBase **)4UL;
+        ReadEClock(&a);
+        for (i = 0; i < 4096; ++i) {
+            if (AttemptSemaphore(&Board->EngineLock))
+                ReleaseSemaphore(&Board->EngineLock);
+        }
+        ReadEClock(&b);
+        printf("Attempt+ReleaseSemaphore %7lu ns\n", Ns(&a, &b, 4096));
+    }
+    {
+        /* the bus accesses of one queued fill and nothing else: 13 ring
+         * longs in sequence, 6 vertex longs in a fresh 256-byte block, the
+         * ring read-back, two register writes */
+        volatile ULONG *ring = vram, *stream = vram + 0x20000;
+        ULONG w = 0, k;
+        ReadEClock(&a);
+        for (i = 0; i < 1000; ++i) {
+            volatile ULONG *v = stream + ((i & 1023) << 6);
+            for (k = 0; k < 6; ++k)
+                v[k] = i;
+            for (k = 0; k < 13; ++k) {
+                ring[w] = i;
+                w = (w + 1) & 16383;
+            }
+            w = (w + 3) & 16383;
+            sink += ring[(w - 1) & 16383];
+            eg_fast_wr32(hw, 0x8500, 1);
+            eg_fast_wr32(hw, 0x8500, w);
+        }
+        ReadEClock(&b);
+        printf("bus accesses of a fill %7lu ns\n", Ns(&a, &b, 1000));
+        /* the same with every access spaced by a dummy read of fast RAM */
+        ReadEClock(&a);
+        for (i = 0; i < 1000; ++i) {
+            volatile ULONG *v = stream + ((i & 1023) << 6);
+            for (k = 0; k < 6; ++k)
+                v[k] = i;
+            for (k = 0; k < 13; ++k) {
+                ring[w] = i;
+                w = (w + 1) & 16383;
+            }
+            w = (w + 3) & 16383;
+            eg_fast_wr32(hw, 0x8500, 1);
+            eg_fast_wr32(hw, 0x8500, w);
+        }
+        ReadEClock(&b);
+        printf("the same, no read-back %7lu ns\n", Ns(&a, &b, 1000));
+    }
+    ReadEClock(&a);
     for (i = 0; i < 1000; ++i)
         eg_cp_idle(&Board->Cp);
     ReadEClock(&b);
@@ -233,6 +307,10 @@ static void Bus(void)
             if (n)
                 eg_cp_sync(&Board->Cp);   /* what WaitBlitter does */
         }
+        ReadEClock(&b);
+        if (!n)
+            printf("4x4 fill queued: CPU alone %7lu ns (the rest is the GPU catching up)\n",
+                   Ns(&a, &b, 1000));
         eg_cp_idle(&Board->Cp);
         ReadEClock(&b);
         printf("4x4 fill %s %7lu ns, %lu dwords\n",
@@ -299,6 +377,49 @@ static void Bus(void)
         ReadEClock(&b);
         printf("880px line+sync    %7lu ns, %lu dwords\n", Ns(&a, &b, 500),
                (unsigned long)((Board->Cp.Dwords - d0) / 500));
+    }
+    {
+        /* a Text() template: 64x8 bits, same pens; then the same with a wait
+         * only every 8th (what the GPU alone needs) */
+        struct EgSurf big = { Board->PrivOffset + EG_PRIV_UPLOAD, 2048, 1024, 512, 2, {0} };
+        int pass;
+        for (pass = 0; pass < 2; ++pass) {
+            ULONG d0 = Board->Cp.Dwords;
+            ReadEClock(&a);
+            for (i = 0; i < 1000; ++i) {
+                struct EgMono mono;
+                volatile ULONG *m = eg_draw_mono(&Board->Draw, 8, 8, &mono);
+                ULONG r;
+                for (r = 0; r < 8; ++r) {
+                    m[r * (mono.PitchBits >> 5)] = 0xaa55aa55UL;
+                    m[r * (mono.PitchBits >> 5) + 1] = 0x55aa55aaUL;
+                }
+                eg_draw_expand_mono(&Board->Draw, &big, (WORD)(i & 511), 20, 64, 8, &mono, 0,
+                                    1, 2, FALSE, 0xCC);
+                if (!pass || (i & 7) == 7)
+                    eg_cp_sync(&Board->Cp);
+            }
+            ReadEClock(&b);
+            printf("64x8 template%s %7lu ns, %lu dwords\n", pass ? ", sync/8" : "+sync  ",
+                   Ns(&a, &b, 1000), (unsigned long)((Board->Cp.Dwords - d0) / 1000));
+        }
+    }
+    {
+        /* a blit within one screen-sized surface (texture = target, 8 MB) */
+        struct EgSurf scr = { Board->PrivOffset + EG_PRIV_UPLOAD, 2048, 1024, 4096, 2, {0} };
+        int pass;
+        for (pass = 0; pass < 2; ++pass) {
+            ULONG d0 = Board->Cp.Dwords;
+            ReadEClock(&a);
+            for (i = 0; i < 1000; ++i) {
+                eg_draw_copy(&Board->Draw, &scr, 0, 0, &scr, (WORD)(i & 511), 200, 64, 64, 0xCC);
+                if (!pass || (i & 7) == 7)
+                    eg_cp_sync(&Board->Cp);
+            }
+            ReadEClock(&b);
+            printf("64x64 same-surface copy%s %7lu ns, %lu dwords\n", pass ? ", sync/8" : "+sync  ",
+                   Ns(&a, &b, 1000), (unsigned long)((Board->Cp.Dwords - d0) / 1000));
+        }
     }
     {
         /* a P96Speed BltBitMap: 64x64 from one bitmap onto another */
@@ -637,6 +758,86 @@ static void Lines(void)
     CloseScreen(sc);
 }
 
+/* TMPL: what a Text() template is and what its parts cost: the wrapper
+ * times a copy of the template's rows (as the driver reads them) and the
+ * driver's hook. */
+static void ASM (*TmplOrig)(__REGA0(struct BoardInfo *), __REGA1(struct RenderInfo *),
+                            __REGA2(struct Template *), __REGD0(WORD), __REGD1(WORD),
+                            __REGD2(WORD), __REGD3(WORD), __REGD4(UBYTE), __REGD7(RGBFTYPE));
+static ULONG TmplCalls, TmplReadTicks, TmplHookTicks, TmplClockTicks;
+static struct Template TmplFirst;
+static WORD TmplW, TmplH;
+static volatile ULONG TmplSink;
+
+static void ASM TmplHook(__REGA0(struct BoardInfo *bi), __REGA1(struct RenderInfo *ri),
+                         __REGA2(struct Template *t), __REGD0(WORD x), __REGD1(WORD y),
+                         __REGD2(WORD w), __REGD3(WORD h), __REGD4(UBYTE mask),
+                         __REGD7(RGBFTYPE format))
+{
+    struct EClockVal a, b, c, d;
+    ULONG nl = (((ULONG)(t->XOffset & 7) + (UWORD)w + 7) >> 3) + 3, r, i, sum = 0;
+    const UBYTE *mem = (const UBYTE *)t->Memory + (t->XOffset >> 3);
+
+    nl >>= 2;
+    if (!TmplCalls) {
+        TmplFirst = *t;
+        TmplW = w;
+        TmplH = h;
+    }
+    ReadEClock(&a);
+    for (r = 0; r < (ULONG)h; ++r) {
+        const ULONG *src = (const ULONG *)(mem + r * (UWORD)t->BytesPerRow);
+        for (i = 0; i < nl; ++i)
+            sum += src[i];
+    }
+    ReadEClock(&b);
+    TmplOrig(bi, ri, t, x, y, w, h, mask, format);
+    ReadEClock(&c);
+    ReadEClock(&d);
+    TmplSink += sum;
+    TmplReadTicks += b.ev_lo - a.ev_lo;
+    TmplHookTicks += c.ev_lo - b.ev_lo;
+    TmplClockTicks += d.ev_lo - c.ev_lo;
+    ++TmplCalls;
+}
+
+static void Tmpl(void)
+{
+    struct BoardInfo *bi = ((struct EgChipBase *)Board->Base)->BoardInfo;
+    ULONG id = BestModeID(BIDTAG_NominalWidth, 1024, BIDTAG_NominalHeight, 768,
+                          BIDTAG_Depth, 16, TAG_DONE);
+    struct Screen *sc = OpenScreenTags(NULL, SA_DisplayID, id, SA_Width, 1024,
+                                       SA_Height, 768, SA_Depth, 16, SA_Quiet, TRUE,
+                                       SA_ShowTitle, FALSE, TAG_DONE);
+    struct EClockVal e;
+    ULONG f, k;
+
+    if (!sc)
+        return;
+    f = ReadEClock(&e);
+    TmplOrig = bi->BlitTemplate;
+    Forbid();
+    bi->BlitTemplate = TmplHook;
+    Permit();
+    for (k = 0; k < 2000; ++k)
+        Op(&sc->RastPort, T_TEXT);
+    WaitBlit();
+    Forbid();
+    bi->BlitTemplate = TmplOrig;
+    Permit();
+    Delay(25);
+    CloseScreen(sc);
+    if (!TmplCalls)
+        return;
+    printf("%lu templates: memory %08lx, %d bytes/row, xoffset %u, mode %u, %d x %d\n",
+           (unsigned long)TmplCalls, (unsigned long)TmplFirst.Memory, TmplFirst.BytesPerRow,
+           TmplFirst.XOffset, TmplFirst.DrawMode, TmplW, TmplH);
+    printf("per call: reading the rows %lu ns, the hook %lu ns (clock read %lu ns)\n",
+           (unsigned long)((unsigned long long)TmplReadTicks * 1000000ULL / f * 1000ULL / TmplCalls),
+           (unsigned long)((unsigned long long)TmplHookTicks * 1000000ULL / f * 1000ULL / TmplCalls),
+           (unsigned long)((unsigned long long)TmplClockTicks * 1000000ULL / f * 1000ULL / TmplCalls));
+}
+
 /* STUB: rtg.library's own cost per call: the same RectFill / BltBitMap /
  * Text with the board's hook replaced by an empty function */
 static void EmptyHook(void) { }
@@ -664,7 +865,7 @@ static void Stub(void)
     struct Screen *sc = OpenScreenTags(NULL, SA_DisplayID, id, SA_Width, 1024,
                                        SA_Height, 768, SA_Depth, 16, SA_Quiet, TRUE,
                                        SA_ShowTitle, FALSE, TAG_DONE);
-    static const int tests[] = { T_FILLTINY, T_FILL1PEN, T_TEXT, T_BLIT };
+    static const int tests[] = { T_FILLTINY, T_FILL1PEN, T_TEXT, T_BLIT, T_LINE };
     unsigned i;
 
     if (!sc)
@@ -673,9 +874,19 @@ static void Stub(void)
     for (i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         APTR *hook = tests[i] == T_TEXT ? (APTR *)&bi->BlitTemplate :
                      tests[i] == T_BLIT ? (APTR *)&bi->BlitRectNoMaskComplete :
+                     tests[i] == T_LINE ? (APTR *)&bi->DrawLine :
                                           (APTR *)&bi->FillRect;
-        APTR old = *hook;
-        ULONG real = Rate(sc, tests[i]), empty;
+        APTR old = *hook, oldWait = (APTR)bi->WaitBlitter;
+        ULONG real = Rate(sc, tests[i]), empty, nowait, none = Rate(sc, T_NOP);
+        /* the real hook, nobody waits for the engine (nothing reads VRAM here) */
+        Forbid();
+        bi->WaitBlitter = (void *)EmptyHook;
+        Permit();
+        nowait = Rate(sc, tests[i]);
+        Forbid();
+        bi->WaitBlitter = oldWait;
+        Permit();
+        WaitBlit();
         Forbid();
         *hook = (APTR)EmptyHook;
         Permit();
@@ -683,8 +894,14 @@ static void Stub(void)
         Forbid();
         *hook = old;
         Permit();
-        printf("%-14s real %6lu op/s, empty hook %6lu op/s\n", TestNames[tests[i]],
-               (unsigned long)real, (unsigned long)empty);
+        {
+            /* microseconds per call, the test loop's own time taken off */
+            ULONG l = 1000000UL / none, tr = 1000000UL / real - l,
+                  tn = 1000000UL / nowait - l, te = 1000000UL / empty - l;
+            printf("%-14s %4lu us: OS %3lu, hook %3lu, waiting %3lu\n", TestNames[tests[i]],
+                   (unsigned long)tr, (unsigned long)te, (unsigned long)(tn - te),
+                   (unsigned long)(tr - tn));
+        }
     }
     CloseScreen(sc);
 }
@@ -722,8 +939,8 @@ static void Dump(void)
 
 int main(void)
 {
-    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N,BUS/S,DUMP/S,STUB/S,LINES/S,MOVEWIN/S,RECORD/S,NULLHOOKS/S,CALLERS/S";
-    LONG args[12] = { 0 };
+    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N,BUS/S,DUMP/S,STUB/S,LINES/S,MOVEWIN/S,RECORD/S,NULLHOOKS/S,CALLERS/S,TMPL/S";
+    LONG args[13] = { 0 };
     struct timerequest tr;
     struct RDArgs *rd = ReadArgs((CONST_STRPTR)tmpl, args, NULL);
     struct Library *chip;
@@ -750,7 +967,9 @@ int main(void)
     memset(&tr, 0, sizeof(tr));
     if (OpenDevice((CONST_STRPTR)"timer.device", UNIT_ECLOCK, (struct IORequest *)&tr, 0) == 0)
         TimerBase = tr.tr_node.io_Device;
-    if (args[11])
+    if (args[12] && TimerBase)
+        Tmpl();
+    else if (args[11])
         Callers(args[2] ? *(ULONG *)args[2] : 1UL, args[3] ? *(ULONG *)args[3] : 16UL);
     else if (args[10])
         NullHooks(args[2] ? *(ULONG *)args[2] : 15UL);

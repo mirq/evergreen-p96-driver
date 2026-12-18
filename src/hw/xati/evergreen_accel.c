@@ -281,6 +281,20 @@ evergreen_set_render_target(ScrnInfoPtr pScrn, cb_config_t *cb_conf, uint32_t do
     RELOC_BATCH(cb_conf->bo, 0, domain);
     END_BATCH();
 
+    /* Evergreen.chip: a target change after the first sends only the
+     * registers that differ between our targets (18 dwords instead of 48) */
+    if (cb_conf->lean) {
+	BEGIN_BATCH(15);
+	EREG(CB_COLOR0_INFO + (0x3c * cb_conf->id), cb_color_info);
+	EREG(CB_COLOR0_PITCH + (0x3c * cb_conf->id), pitch);
+	EREG(CB_COLOR0_SLICE + (0x3c * cb_conf->id), slice);
+	EREG(CB_COLOR0_DIM + (0x3c * cb_conf->id), cb_color_dim);
+	EREG(CB_COLOR_CONTROL,                    (((uint32_t)(cb_conf->rop & 0xff) << 16) |
+						   (CB_NORMAL << CB_COLOR_CONTROL__MODE_shift)));
+	END_BATCH();
+	return;
+    }
+
     /* Set CMASK & FMASK buffer to the offset of color buffer as
      * we don't use those this shouldn't cause any issue and we
      * then have a valid cmd stream
@@ -426,6 +440,7 @@ evergreen_vs_setup(ScrnInfoPtr pScrn, shader_config_t *vs_conf, uint32_t domain)
 	sq_pgm_resources_2 |= ALLOW_DOUBLE_DENORM_OUT_bit;
 
     /* flush SQ cache */
+    if (!vs_conf->no_sync)
     evergreen_cp_set_surface_sync(pScrn, SH_ACTION_ENA_bit,
 				  vs_conf->shader_size, vs_conf->shader_addr,
 				  vs_conf->bo, domain, 0);
@@ -474,6 +489,7 @@ evergreen_ps_setup(ScrnInfoPtr pScrn, shader_config_t *ps_conf, uint32_t domain)
 	sq_pgm_resources_2 |= ALLOW_DOUBLE_DENORM_OUT_bit;
 
     /* flush SQ cache */
+    if (!ps_conf->no_sync)
     evergreen_cp_set_surface_sync(pScrn, SH_ACTION_ENA_bit,
 				  ps_conf->shader_size, ps_conf->shader_addr,
 				  ps_conf->bo, domain, 0);

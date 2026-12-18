@@ -727,9 +727,20 @@ static BOOL RunReferenceTests(struct Screen *screen, RGBFTYPE format)
                     got &= 0x00ffffffUL;
                     want &= 0x00ffffffUL;
                 }
-                if (got != want)
+                if (got != want) {
+                    if (!bad) {
+                        ULONG again;
+                        Delay(2);
+                        again = p96ReadPixel(rtg, (UWORD)(33 + x), (UWORD)(40 + REF_DY + y));
+                        printf("  tmplodd (%u,%u): expected %08lx got %08lx (again %08lx)\n",
+                               (unsigned)x, (unsigned)y, (unsigned long)want,
+                               (unsigned long)got, (unsigned long)again);
+                    }
                     ++bad;
+                }
             }
+        if (bad)
+            printf("  tmplodd: %lu bad pixels\n", (unsigned long)bad);
         printf("TEST ref-tmplodd-%-14s  4000 px %s\n", modeNames[m],
                bad ? "FAIL" : "PASS");
         if (bad) {
