@@ -45,7 +45,16 @@ static BOOL Surface(struct BoardInfo *bi, struct RenderInfo *ri,
     ULONG addr, off, rows;
     UBYTE bpp;
 
-    if (!ri || !ri->Memory || !EgFormatInfo(board, format, &bpp, NULL))
+    if (!ri || !ri->Memory)
+        return FALSE;
+    /* most calls draw on the same bitmap as the one before: its result
+     * depends only on these three (the rows need a division) */
+    if (board->SurfMem == ri->Memory && board->SurfBpr == ri->BytesPerRow &&
+        board->SurfFmt == (ULONG)format) {
+        *s = board->SurfLast;
+        return TRUE;
+    }
+    if (!EgFormatInfo(board, format, &bpp, NULL))
         return FALSE;
     addr = (ULONG)ri->Memory;
     if (addr < (ULONG)bi->MemoryBase ||
@@ -63,6 +72,10 @@ static BOOL Surface(struct BoardInfo *bi, struct RenderInfo *ri,
     s->Width = (UWORD)((ULONG)ri->BytesPerRow / bpp);
     s->Height = (UWORD)(rows > 16384 ? 16384 : rows);
     s->Bpp = bpp;
+    board->SurfLast = *s;
+    board->SurfMem = ri->Memory;
+    board->SurfBpr = ri->BytesPerRow;
+    board->SurfFmt = (ULONG)format;
     return TRUE;
 }
 

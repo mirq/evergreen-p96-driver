@@ -254,9 +254,18 @@ void eg_cp_commit(struct EgCp *cp)
     if (cp->Wptr == cp->Committed)
         return;
     cp->Fenced = cp->Wptr == cp->FenceWptr;
-    /* pad to 16 dwords with type-2 NOPs, like radeon_ring_commit */
-    while (cp->Wptr & 15)
-        eg_cp_out(cp, EG_PACKET2);
+    /* pad to 16 dwords, as radeon_ring_commit does: one NOP packet whose
+     * payload the CP skips, so only its header crosses the bus (the ring
+     * size is a multiple of 16, the pad never wraps) */
+    {
+        ULONG pad = (16 - (cp->Wptr & 15)) & 15;
+        if (pad == 1)
+            eg_cp_out(cp, EG_PACKET2);
+        else if (pad) {
+            eg_cp_out(cp, PACKET3(PACKET3_NOP, pad - 2));
+            cp->Wptr = (cp->Wptr + pad - 1) & (cp->RingDw - 1);
+        }
+    }
     /* make the CPU's VRAM writes visible to the GPU, then kick; reading the
      * last ring dword back keeps the posted writes ordered on the bridge */
     (void)cp->Ring[(cp->Wptr - 1) & (cp->RingDw - 1)];
@@ -296,6 +305,25 @@ ULONG eg_cp_fence_emit(struct EgCp *cp)
     eg_cp_out(cp, 0);
     eg_cp_out(cp, 10);
     /* EOP event: flush and invalidate CB/DB, then write the sequence */
+    eg_cp_out(cp, PACKET3(PACKET3_EVENT_WRITE_EOP, 4));
+    eg_cp_out(cp, EVENT_TYPE(CACHE_FLUSH_AND_INV_EVENT_TS) | EVENT_INDEX(5));
+    eg_cp_out(cp, cp->FenceGpu & 0xfffffffcUL);
+    eg_cp_out(cp, DATA_SEL(1) | INT_SEL(0));
+    eg_cp_out(cp, cp->Seq);
+    eg_cp_out(cp, 0);
+    cp->FenceWptr = cp->Wptr;
+    return cp->Seq;
+}
+
+/* The fence a 2D operation ends with: only the EOP event (it flushes the
+ * colour/depth caches for the CPU). The read-cache invalidation of the full
+ * fence is not needed there: every texture, vertex and constant bind syncs
+ * its own range. 6 dwords instead of 11. */
+ULONG eg_cp_fence_emit_eop(struct EgCp *cp)
+{
+    if (!eg_cp_begin(cp, 6))
+        return cp->Seq;
+    cp->Seq++;
     eg_cp_out(cp, PACKET3(PACKET3_EVENT_WRITE_EOP, 4));
     eg_cp_out(cp, EVENT_TYPE(CACHE_FLUSH_AND_INV_EVENT_TS) | EVENT_INDEX(5));
     eg_cp_out(cp, cp->FenceGpu & 0xfffffffcUL);

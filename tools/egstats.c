@@ -231,12 +231,12 @@ static void Bus(void)
         for (i = 0; i < 1000; ++i) {
             eg_draw_fill(&Board->Draw, &s, (WORD)(i & 63), 0, 4, 4, n ? i : 0x1234, 0xCC);
             if (n)
-                eg_cp_idle(&Board->Cp);
+                eg_cp_sync(&Board->Cp);   /* what WaitBlitter does */
         }
         eg_cp_idle(&Board->Cp);
         ReadEClock(&b);
         printf("4x4 fill %s %7lu ns, %lu dwords\n",
-               n ? "+idle, new pen" : "queued, one pen",
+               n ? "+sync, new pen" : "queued, one pen",
                Ns(&a, &b, 1000), (unsigned long)((Board->Cp.Dwords - d0) / 1000));
     }
     ReleaseSemaphore(&Board->EngineLock);

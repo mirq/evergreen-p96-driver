@@ -67,6 +67,7 @@ void eg_cp_commit(struct EgCp *cp);
 /* Emit a fence after all previous work; returns its sequence number */
 ULONG eg_cp_fence(struct EgCp *cp);
 ULONG eg_cp_fence_emit(struct EgCp *cp);
+ULONG eg_cp_fence_emit_eop(struct EgCp *cp);
 BOOL eg_cp_sync(struct EgCp *cp);
 BOOL eg_cp_fence_done(struct EgCp *cp, ULONG seq);
 /* Wait for a fence (bounded); FALSE on timeout */

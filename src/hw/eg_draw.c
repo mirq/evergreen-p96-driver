@@ -42,9 +42,11 @@ const UBYTE eg_bitrev[256] = {
     0x0f, 0x8f, 0x4f, 0xcf, 0x2f, 0xaf, 0x6f, 0xef, 0x1f, 0x9f, 0x5f, 0xdf, 0x3f, 0xbf, 0x7f, 0xff,
 };
 
+/* int -> IEEE single (exact below 2^24); the leading-one search is one
+ * BFFFO on the 68020+ instead of a bit loop (~15 rounds per coordinate) */
 static ULONG I2F(LONG n)
 {
-    ULONG s = 0, e = 150, m;
+    ULONG s = 0, m, top;
     if (n == 0)
         return 0;
     if (n < 0) {
@@ -52,15 +54,9 @@ static ULONG I2F(LONG n)
         n = -n;
     }
     m = (ULONG)n;
-    while (m >= 0x01000000UL) {   /* not reached for screen coordinates */
-        m >>= 1;
-        ++e;
-    }
-    while (!(m & 0x00800000UL)) {
-        m <<= 1;
-        --e;
-    }
-    return s | (e << 23) | (m & 0x007fffffUL);
+    top = 31 - (ULONG)__builtin_clz(m);          /* bit index of the leading one */
+    m = top <= 23 ? m << (23 - top) : m >> (top - 23);
+    return s | ((top + 127) << 23) | (m & 0x007fffffUL);
 }
 
 static RADEONInfoPtr Info(struct EgDraw *d)
@@ -186,32 +182,32 @@ static BOOL Place(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
                   WORD w, WORD h, ULONG *base, ULONG *xoff, LONG *yoff,
                   ULONG *pitch, ULONG *rows)
 {
-    ULONG a, p;
+    ULONG a, p, sh = s->Bpp >> 1;      /* bpp 1, 2, 4 -> shift 0, 1, 2 */
 
-    if (!s->Bpp || (s->BytesPerRow % (8UL * s->Bpp)) || x < 0 || y < 0 ||
+    if (!s->Bpp || (s->BytesPerRow & ((8UL << sh) - 1)) || x < 0 || y < 0 ||
         w <= 0 || h <= 0 || x + w > s->Width || y + h > s->Height)
         return FALSE;
-    p = s->BytesPerRow / s->Bpp;
+    p = s->BytesPerRow >> sh;
     if (p > 16384)
         return FALSE;
     *pitch = p;
     a = s->Offset;
-    if ((a & 255UL) % s->Bpp == 0 &&
-        (a & 255UL) / s->Bpp + (ULONG)x + (ULONG)w <= p && (ULONG)y + h <= 8192) {
+    if (!(a & (s->Bpp - 1)) &&
+        ((a & 255UL) >> sh) + (ULONG)x + (ULONG)w <= p && (ULONG)y + h <= 8192) {
         *base = d->Hw->VramGpuBase + (a & ~255UL);
-        *xoff = (a & 255UL) / s->Bpp;
+        *xoff = (a & 255UL) >> sh;
         *yoff = 0;
         /* the whole surface: one height per surface keeps the render target
          * cached (a height per rectangle re-emitted it on most calls) */
         *rows = s->Height > 8192 ? 8192 : s->Height;
         return TRUE;
     }
-    a = s->Offset + (ULONG)y * s->BytesPerRow + (ULONG)x * s->Bpp;
+    a = s->Offset + (ULONG)y * s->BytesPerRow + ((ULONG)x << sh);
     *base = d->Hw->VramGpuBase + (a & ~255UL);
-    *xoff = (a & 255UL) / s->Bpp - (ULONG)x;    /* plus x gives the column */
+    *xoff = ((a & 255UL) >> sh) - (ULONG)x;     /* plus x gives the column */
     *yoff = -(LONG)y;
     *rows = (ULONG)h;
-    if ((a & 255UL) % s->Bpp || (a & 255UL) / s->Bpp + (ULONG)w > p ||
+    if ((a & (s->Bpp - 1)) || ((a & 255UL) >> sh) + (ULONG)w > p ||
         (ULONG)h > 16384)
         return FALSE;
     return TRUE;
@@ -394,18 +390,18 @@ static void Finish(struct EgDraw *d, ULONG vbGpu, ULONG vbBytes, ULONG vtxSize)
         END_BATCH();
         d->DrawState = 1;
     }
-    base = (vbGpu - streamGpu) / vtxSize;
+    base = (vbGpu - streamGpu) >> (vtxSize == 16 ? 4 : 3);   /* strides 8, 16 */
     BEGIN_BATCH(6);
     if (base != d->BaseVtx) {
         EREG(SQ_VTX_BASE_VTX_LOC, base);
         d->BaseVtx = base;
     }
     PACK3(IT_DRAW_INDEX_AUTO, 2);
-    E32(vbBytes / vtxSize);
+    E32(vbBytes >> (vtxSize == 16 ? 4 : 3));
     E32(DI_SRC_SEL_AUTO_INDEX);
     END_BATCH();
     PADD(d, 2, t);
-    eg_cp_fence_emit(d->Cp);     /* WaitBlitter reads it (eg_cp_sync) */
+    eg_cp_fence_emit_eop(d->Cp); /* WaitBlitter reads it (eg_cp_sync) */
     PADD(d, 3, t);
     eg_cp_commit(d->Cp);
     PADD(d, 4, t);
