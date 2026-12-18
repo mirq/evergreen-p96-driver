@@ -123,7 +123,8 @@ void EgIdle(struct EgBoard *board)
         if (!eg_cp_sync(&board->Cp)) {
             eg_log(&board->Hw, "evergreen: engine timeout, acceleration off\n");
             board->AccelReady = 0;
-        }
+        } else
+            board->Draw.CbDirty = 0;    /* the EOP fence flushed the colour cache */
         board->AccelPending = 0;
         PROF_END(board, EG_T_IDLE);
         ReleaseSemaphore(&board->EngineLock);

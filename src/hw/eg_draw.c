@@ -545,6 +545,18 @@ static void Texture(struct EgDraw *d, ULONG base, ULONG pitch, ULONG h, UBYTE bp
         END_BATCH();
         d->CbDirty = 0;
     }
+    /* the same texture as bound now: only its cache needs invalidating
+     * (screen-to-screen copies; saves the 12-dword resource) */
+    if (base == d->TexBase && pitch == d->TexPitch && h == d->TexH && bpp == d->TexBpp) {
+        BEGIN_BATCH(5);
+        PACK3(IT_SURFACE_SYNC, 4);
+        E32(TC_ACTION_ENA_bit);
+        E32((pitch * h * bpp + 255) >> 8);
+        E32(base >> 8);
+        E32(10);
+        END_BATCH();
+        return;
+    }
     CLEAR(tex);
     tex.id = 0;
     tex.w = pitch;
@@ -577,7 +589,7 @@ static void Texture(struct EgDraw *d, ULONG base, ULONG pitch, ULONG h, UBYTE bp
         tex.endian = SQ_ENDIAN_8IN32;
     }
     tex.array_mode = 0;
-    /* always re-emitted: it carries the texture cache invalidation */
+    /* carries the texture cache invalidation */
     evergreen_set_tex_resource(info, &tex, RADEON_GEM_DOMAIN_VRAM);
     d->TexBase = base;
     d->TexPitch = pitch;
