@@ -265,6 +265,8 @@ static void Bus(void)
     (void)sink;
 }
 
+static void EmptyHook(void);
+
 /* MOVEWIN: what a window move costs and which hooks it uses */
 static void MoveWin(ULONG secs)
 {
@@ -284,20 +286,42 @@ static void MoveWin(ULONG secs)
                        WA_Width, 400, WA_Height, 300, WA_SmartRefresh, TRUE,
                        WA_DragBar, TRUE, WA_Title, (ULONG)"egstats", TAG_DONE);
     if (w) {
+        struct BoardInfo *bi = ((struct EgChipBase *)Board->Base)->BoardInfo;
+        int pass;
         SetAPen(w->RPort, 2);
         RectFill(w->RPort, 20, 20, 380, 280);
         PrintStats("before", FALSE);
-        t0 = Ticks();
-        do {
-            MoveWindow(w, d, d);
-            d = -d;
-            ++n;
-            if ((n & 15) == 0)
-                WaitTOF();   /* let intuition catch up, as a drag does */
-            now = Ticks();
-        } while (now < t0 + secs * 50);
-        printf("MoveWindow     %7lu op/s  ", (unsigned long)(n * 50UL / (now - t0)));
-        PrintStats("", TRUE);
+        for (pass = 0; pass < 2; ++pass) {
+            APTR f = (APTR)bi->FillRect, b = (APTR)bi->BlitRect,
+                 c = (APTR)bi->BlitRectNoMaskComplete;
+            if (pass) {             /* the same moves without the driver's work */
+                Forbid();
+                bi->FillRect = (void *)EmptyHook;
+                bi->BlitRect = (void *)EmptyHook;
+                bi->BlitRectNoMaskComplete = (void *)EmptyHook;
+                Permit();
+            }
+            n = 0;
+            t0 = Ticks();
+            do {
+                MoveWindow(w, d, d);
+                d = -d;
+                ++n;
+                if ((n & 15) == 0)
+                    WaitTOF();   /* let intuition catch up, as a drag does */
+                now = Ticks();
+            } while (now < t0 + secs * 50);
+            if (pass) {
+                Forbid();
+                bi->FillRect = f;
+                bi->BlitRect = b;
+                bi->BlitRectNoMaskComplete = c;
+                Permit();
+            }
+            printf("MoveWindow %s %7lu op/s  ", pass ? "empty" : "real ",
+                   (unsigned long)(n * 50UL / (now - t0)));
+            PrintStats("", TRUE);
+        }
         CloseWindow(w);
     }
     CloseScreen(sc);

@@ -86,9 +86,11 @@ BOOL eg_draw_line(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
                   WORD len, WORD minor, BOOL xMajor, WORD sx, WORD sy,
                   ULONG twoS, ULONG r0, ULONG twoL, ULONG pen, UBYTE rop3);
 volatile UBYTE *eg_draw_upload(struct EgDraw *d, ULONG bytes, ULONG *gpu);
-/* 1-bit texture (FMT_1, pitchBits per row, texW x texH texels, repeating)
- * expanded into w x h pixels at x,y: bit 1 = fg, bit 0 = bg or untouched
- * (transparent); texel (tx, ty) lands on pixel (x, y). */
+/* 1-bit texture (FMT_1, pitchBits per row, texW x texH texels) expanded
+ * into w x h pixels at x,y: bit 1 = fg, bit 0 = bg or untouched
+ * (transparent); texel (tx, ty) lands on pixel (x, y). Bytes are MSB-first
+ * as on the Amiga (the shader mirrors the bit order); texW is rounded up to
+ * whole bytes. */
 BOOL eg_draw_expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
                     WORD w, WORD h, ULONG mono, ULONG pitchBits, ULONG texW,
                     ULONG texH, WORD tx, WORD ty, ULONG fg, ULONG bg,

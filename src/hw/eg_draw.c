@@ -786,6 +786,10 @@ static BOOL Expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
         return FALSE;
     Begin(d);
     Shaders(d, pipe);
+    /* the expand shader mirrors bits within each byte: whole bytes, or the
+     * mirrored index of the last partial byte would be clamped */
+    if (pipe == 3)
+        texW = (texW + 7) & ~7UL;
     /* the texture is CPU-written: no colour buffer flush needed here */
     MonoTexture(d, mono, pitchBits, texW, texH);
     Target(d, base, pitch, rows, s->Bpp, rop3);
@@ -804,6 +808,9 @@ static BOOL Expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
         if (s->Bpp == 2)
             c[3] = 0, c[7] = eg_swap32(0x3f800000UL);
         c[8] = eg_swap32(transparent ? 0x3f000000UL : 0xbf800000UL);
+        c[9] = eg_swap32(0x3e000000UL);     /* 0.125, 16, 7.5: the bit mirror */
+        c[10] = eg_swap32(0x41800000UL);
+        c[11] = eg_swap32(0x40f00000UL);
         BEGIN_BATCH(7 + 3 + 3);
         PACK3(IT_SURFACE_SYNC, 4);
         E32(SH_ACTION_ENA_bit);

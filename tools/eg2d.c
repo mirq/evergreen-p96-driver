@@ -114,7 +114,7 @@ static void TestMono(struct EgHw *hw, int bpp, ULONG pitchBits, int transparent,
     if (!m) { printf("  FAIL upload\n"); ++Fails; return; }
     for (j = 0; j < 4; ++j)
         for (i = 0; i < 4; ++i)
-            m[(ULONG)j * (pitchBits / 8) + i] = eg_bitrev[MonoRows[j][i]];
+            m[(ULONG)j * (pitchBits / 8) + i] = MonoRows[j][i];   /* MSB first: the expand shader mirrors bits */
     eg_draw_expand(&Draw, &s, 8, 2, 32, 4, gpu, pitchBits, 32, 4, 0, 0, fg, bg,
                    transparent, 0xCC);
     Sync();

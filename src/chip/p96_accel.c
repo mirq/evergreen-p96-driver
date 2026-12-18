@@ -340,16 +340,17 @@ static BOOL TemplateDraw(struct BoardInfo *bi, struct EgBoard *board,
                                                              pitch * (ULONG)bh, &gpu);
         if (!m)
             return FALSE;
+        /* bytes as they are (the shader mirrors the bit order): long
+         * copies; the 68020+ reads unaligned longs, the bytes past the row
+         * land in texels outside the drawn width */
+        ULONG flip = mo.Flip ? 0xffffffffUL : 0, nl = (nb + 3) >> 2;
         for (r = 0; r < bh; ++r) {
-            const UBYTE *src = (const UBYTE *)mem + (ULONG)(y0 + r) * (UWORD)t->BytesPerRow;
+            const ULONG *src = (const ULONG *)((const UBYTE *)mem +
+                                               (ULONG)(y0 + r) * (UWORD)t->BytesPerRow);
             volatile ULONG *d = m + (ULONG)r * (pitch >> 2);
             ULONG i;
-            for (i = 0; i < nb; i += 4) {
-                ULONG v = 0, b;
-                for (b = 0; b < 4; ++b)
-                    v = (v << 8) | (i + b < nb ? eg_bitrev[(UBYTE)(src[i + b] ^ mo.Flip)] : 0);
-                d[i >> 2] = v;
-            }
+            for (i = 0; i < nl; ++i)
+                d[i] = src[i] ^ flip;
         }
         if (!eg_draw_expand(&board->Draw, s, x, (WORD)(y + y0), w, bh, gpu, pitch * 8,
                             off + (UWORD)w, (ULONG)bh, (WORD)off, 0, mo.Fg, mo.Bg,
@@ -617,7 +618,7 @@ static BOOL PlanarPass(struct EgBoard *board, const struct EgSurf *s,
                             c &= inv[k] ? (UBYTE)~src[k][i + b] : src[k][i + b];
                     else
                         c = 0;
-                    v = (v << 8) | eg_bitrev[c];
+                    v = (v << 8) | c;      /* the shader mirrors the bit order */
                 }
                 d[i >> 2] = v;
             }
