@@ -258,6 +258,21 @@ static void Bus(void)
         }
     }
     {
+        /* a P96Speed Draw: lines of ~880 pixels, slope ~0.6, new pen each */
+        struct EgSurf big = { Board->PrivOffset + EG_PRIV_UPLOAD, 2048, 1024, 900, 2, {0} };
+        ULONG d0 = Board->Cp.Dwords;
+        ReadEClock(&a);
+        for (i = 0; i < 500; ++i) {
+            /* x-major from (10, 10): len 880, minor 528, sD 528, lD 880 */
+            eg_draw_line(&Board->Draw, &big, 10, 10, 880, 528, TRUE, 1, 1,
+                         2 * 528, 880, 2 * 880, i, 0xCC);
+            eg_cp_sync(&Board->Cp);
+        }
+        ReadEClock(&b);
+        printf("880px line+sync    %7lu ns, %lu dwords\n", Ns(&a, &b, 500),
+               (unsigned long)((Board->Cp.Dwords - d0) / 500));
+    }
+    {
         /* a P96Speed BltBitMap: 64x64 from one bitmap onto another */
         struct EgSurf src = { Board->PrivOffset + EG_PRIV_UPLOAD, 128, 64, 64, 2, {0} };
         struct EgSurf dst = { Board->PrivOffset + EG_PRIV_UPLOAD + 0x100000, 2048, 1024, 256,

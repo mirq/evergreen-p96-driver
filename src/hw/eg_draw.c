@@ -171,6 +171,8 @@ void eg_draw_invalidate(struct EgDraw *d)
     d->VtxStride = 0;
     d->BaseVtx = 0xffffffffUL;
     d->DrawState = 0;
+    d->ConstSyncGen = 0xffffffffUL;
+    d->ConstSizeOk = 0;
 }
 
 /* space in the stream area (vertices, constants), 256-byte aligned */
@@ -249,6 +251,8 @@ static void Begin(struct EgDraw *d)
         d->VtxStride = 0;
         d->BaseVtx = 0xffffffffUL;
         d->DrawState = 0;
+        d->ConstSyncGen = 0xffffffffUL;
+        d->ConstSizeOk = 0;
     }
 }
 
@@ -484,6 +488,40 @@ static ULONG UnormF(LONG n, UBYTE bits)
     return v ? v | s : 0;
 }
 
+/*
+ * Bind the pixel shader's constant buffer at cgpu (a fresh 256-byte block of
+ * the stream area). Stream addresses only move forward until a wrap and a
+ * block is one constant-cache line, so a fresh block cannot be cached: the
+ * shader-cache sync is needed once per stream generation, not per upload;
+ * the buffer size is set once (a 3D client resets both). 3 dwords instead of
+ * 13 for every new pen.
+ */
+static void BindConst(struct EgDraw *d, ULONG cgpu)
+{
+    RADEONInfoPtr info = Info(d);
+    ScrnInfoPtr pScrn = info;
+
+    if (d->ConstSyncGen != d->StreamGen) {
+        BEGIN_BATCH(5);
+        PACK3(IT_SURFACE_SYNC, 4);
+        E32(SH_ACTION_ENA_bit);
+        E32((d->StreamSize + 255) >> 8);
+        E32((d->Hw->VramGpuBase + d->StreamOff) >> 8);
+        E32(10);
+        END_BATCH();
+        d->ConstSyncGen = d->StreamGen;
+    }
+    if (!d->ConstSizeOk) {
+        BEGIN_BATCH(3);
+        EREG(SQ_ALU_CONST_BUFFER_SIZE_PS_0, 1);
+        END_BATCH();
+        d->ConstSizeOk = 1;
+    }
+    BEGIN_BATCH(3);
+    EREG(SQ_ALU_CONST_CACHE_PS_0, cgpu >> 8);
+    END_BATCH();
+}
+
 /* pen as raw pixel bits -> r, g, b, a floats in the target format's fields
  * (ALU constants are read little-endian) */
 static void PenConst(volatile ULONG *c, ULONG pen, UBYTE bpp)
@@ -512,8 +550,6 @@ static void PenConst(volatile ULONG *c, ULONG pen, UBYTE bpp)
 BOOL eg_draw_fill(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
                   WORD w, WORD h, ULONG pen, UBYTE rop3)
 {
-    RADEONInfoPtr info = Info(d);
-    ScrnInfoPtr pScrn = info;
     ULONG base, xoff, pitch, rows, vgpu;
     LONG yoff;
     volatile ULONG *v;
@@ -534,15 +570,7 @@ BOOL eg_draw_fill(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
         c = Stream(d, 256, &cgpu);
         PenConst(c, pen, s->Bpp);
         /* constant buffer (evergreen_set_alu_consts without its in-place swap) */
-        BEGIN_BATCH(7 + 3 + 3);
-        PACK3(IT_SURFACE_SYNC, 4);
-        E32(SH_ACTION_ENA_bit);
-        E32(1);
-        E32(cgpu >> 8);
-        E32(10);
-        EREG(SQ_ALU_CONST_BUFFER_SIZE_PS_0, 1);
-        EREG(SQ_ALU_CONST_CACHE_PS_0, cgpu >> 8);
-        END_BATCH();
+        BindConst(d, cgpu);
         d->ConstGpu = cgpu;
         d->ExpGpu = 0;
         d->ConstPen = pen;
@@ -697,8 +725,6 @@ BOOL eg_draw_line(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
                   WORD len, WORD minor, BOOL xMajor, WORD sx, WORD sy,
                   ULONG twoS, ULONG r0, ULONG twoL, ULONG pen, UBYTE rop3)
 {
-    RADEONInfoPtr info = Info(d);
-    ScrnInfoPtr pScrn = info;
     WORD x1 = xMajor ? x + sx * len : x + sx * minor;
     WORD y1 = xMajor ? y + sy * minor : y + sy * len;
     WORD left = x < x1 ? x : x1, top = y < y1 ? y : y1;
@@ -720,15 +746,7 @@ BOOL eg_draw_line(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
     c[5] = eg_swap32(I2F((LONG)r0));
     c[6] = eg_swap32(I2F(-(LONG)twoL));
     c[7] = eg_swap32(I2F((LONG)twoL));
-    BEGIN_BATCH(7 + 3 + 3);
-    PACK3(IT_SURFACE_SYNC, 4);
-    E32(SH_ACTION_ENA_bit);
-    E32(1);
-    E32(cgpu >> 8);
-    E32(10);
-    EREG(SQ_ALU_CONST_BUFFER_SIZE_PS_0, 1);
-    EREG(SQ_ALU_CONST_CACHE_PS_0, cgpu >> 8);
-    END_BATCH();
+    BindConst(d, cgpu);
     d->ConstGpu = 0;            /* fill and expand constants are not bound now */
     d->ExpGpu = 0;
     /* The shader keeps exactly the line's pixels, so it only has to run
@@ -864,8 +882,6 @@ static BOOL Expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
                    ULONG texH, const ULONG tc[4], ULONG fg, ULONG bg,
                    BOOL transparent, UBYTE rop3, UBYTE pipe)
 {
-    RADEONInfoPtr info = Info(d);
-    ScrnInfoPtr pScrn = info;
     ULONG base, xoff, pitch, rows, vgpu, cgpu, ff[4], bf[4];
     UBYTE bits[4];
     LONG yoff, dx, dy;
@@ -915,15 +931,7 @@ static BOOL Expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
         c[9] = eg_swap32(0x3e000000UL);     /* 0.125, 16, 7.5: the bit mirror */
         c[10] = eg_swap32(0x41800000UL);
         c[11] = eg_swap32(0x40f00000UL);
-        BEGIN_BATCH(7 + 3 + 3);
-        PACK3(IT_SURFACE_SYNC, 4);
-        E32(SH_ACTION_ENA_bit);
-        E32(1);
-        E32(cgpu >> 8);
-        E32(10);
-        EREG(SQ_ALU_CONST_BUFFER_SIZE_PS_0, 1);
-        EREG(SQ_ALU_CONST_CACHE_PS_0, cgpu >> 8);
-        END_BATCH();
+        BindConst(d, cgpu);
         d->ConstGpu = 0;         /* the fill's constants are no longer bound */
         d->ExpGpu = cgpu;
         d->ExpFg = fg;

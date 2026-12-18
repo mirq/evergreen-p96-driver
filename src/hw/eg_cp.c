@@ -360,6 +360,9 @@ BOOL eg_cp_wait(struct EgCp *cp, ULONG seq)
              * lines from the host data path (HDP_FLUSH_INVALIDATE_CACHE is
              * set in eg_gpu_init, so the flush also invalidates) */
             eg_fast_wr32(cp->Hw, HDP_MEM_FLUSH, 1);
+            /* the read-back is needed: without it the next CPU read of
+             * VRAM sometimes returned a stale pixel (p96screen ref-copy3
+             * at 8 bits, 2026-12-18) */
             (void)eg_fast_rd32(cp->Hw, HDP_MEM_FLUSH);
             return TRUE;
         }

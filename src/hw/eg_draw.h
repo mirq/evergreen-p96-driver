@@ -47,6 +47,8 @@ struct EgDraw {
     /* lean draw (Finish): the vertex resource spans the stream area, each
      * draw moves SQ_VTX_BASE_VTX_LOC; 0 unknown / ~0 unknown */
     ULONG VtxStride, VtxGen, BaseVtx;
+    ULONG ConstSyncGen;     /* stream generation the shader cache was synced for */
+    UBYTE ConstSizeOk, ConstPad[3];
     /* 1-bit rows for templates and planar blits (eg_draw_mono): one
      * texture over the whole region, so a draw only moves the row */
     ULONG MonoOff, MonoRows, MonoRow, MonoGen, MonoBoundGen;
