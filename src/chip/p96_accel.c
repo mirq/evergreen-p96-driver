@@ -51,10 +51,15 @@ static BOOL Surface(struct BoardInfo *bi, struct RenderInfo *ri,
         return FALSE;
     /* most calls draw on the same bitmap as the one before: its result
      * depends only on these three (the rows need a division) */
-    if (board->SurfMem == ri->Memory && board->SurfBpr == ri->BytesPerRow &&
-        board->SurfFmt == (ULONG)format) {
-        *s = board->SurfLast;
-        return TRUE;
+    {
+        int k;
+        for (k = 0; k < 2; ++k)
+            if (board->SurfCache[k].Mem == ri->Memory &&
+                board->SurfCache[k].Bpr == ri->BytesPerRow &&
+                board->SurfCache[k].Fmt == (ULONG)format) {
+                *s = board->SurfCache[k].Surf;
+                return TRUE;
+            }
     }
     if (!EgFormatInfo(board, format, &bpp, NULL))
         return FALSE;
@@ -74,10 +79,14 @@ static BOOL Surface(struct BoardInfo *bi, struct RenderInfo *ri,
     s->Width = (UWORD)((ULONG)ri->BytesPerRow / bpp);
     s->Height = (UWORD)(rows > 16384 ? 16384 : rows);
     s->Bpp = bpp;
-    board->SurfLast = *s;
-    board->SurfMem = ri->Memory;
-    board->SurfBpr = ri->BytesPerRow;
-    board->SurfFmt = (ULONG)format;
+    {
+        int k = board->SurfNext;
+        board->SurfCache[k].Surf = *s;
+        board->SurfCache[k].Mem = ri->Memory;
+        board->SurfCache[k].Bpr = ri->BytesPerRow;
+        board->SurfCache[k].Fmt = (ULONG)format;
+        board->SurfNext = (UBYTE)(k ^ 1);
+    }
     return TRUE;
 }
 
@@ -413,12 +422,34 @@ static BOOL PatternDraw(struct BoardInfo *bi, struct EgBoard *board,
         return FALSE;
     MonoMode(p->DrawMode, p->FgPen, p->BgPen, s->Bpp, &mm);
     rows = 1UL << p->Size;
-    m = (volatile ULONG *)eg_draw_upload(&board->Draw, rows * 64, &gpu);
-    if (!m)
-        return FALSE;
-    for (r = 0; r < rows; ++r)
-        m[r * 16] = ((ULONG)eg_bitrev[(UBYTE)(src[r * 2] ^ mm.Flip)] << 24) |
-                    ((ULONG)eg_bitrev[(UBYTE)(src[r * 2 + 1] ^ mm.Flip)] << 16);
+    {
+        /* the same pattern as last time (P96Speed, area fills of one
+         * window): its upload and texture binding are reused */
+        ULONG v[256], same = board->PatGpu && board->PatGen == board->Draw.StreamGen &&
+                             board->PatSize == p->Size && board->PatFlip == mm.Flip;
+        for (r = 0; r < rows; ++r) {
+            v[r] = ((ULONG)eg_bitrev[(UBYTE)(src[r * 2] ^ mm.Flip)] << 24) |
+                   ((ULONG)eg_bitrev[(UBYTE)(src[r * 2 + 1] ^ mm.Flip)] << 16);
+            if (r < 8 && v[r] != board->PatData[r])
+                same = 0;
+        }
+        if (same && rows <= 8)
+            gpu = board->PatGpu;
+        else {
+            m = (volatile ULONG *)eg_draw_upload(&board->Draw, rows * 64, &gpu);
+            if (!m)
+                return FALSE;
+            for (r = 0; r < rows; ++r) {
+                m[r * 16] = v[r];
+                if (r < 8)
+                    board->PatData[r] = v[r];
+            }
+            board->PatGpu = rows <= 8 ? gpu : 0;
+            board->PatGen = board->Draw.StreamGen;
+            board->PatSize = p->Size;
+            board->PatFlip = mm.Flip;
+        }
+    }
     return eg_draw_pattern(&board->Draw, s, x, y, w, h, gpu, p->Size, p->XOffset,
                            p->YOffset, mm.Fg, mm.Bg, mm.Transparent, mm.Rop);
 }

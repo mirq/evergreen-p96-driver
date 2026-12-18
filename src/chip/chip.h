@@ -108,10 +108,16 @@ struct EgBoard {
     ULONG Time[EG_T_COUNT];  /* E-clock ticks (low 32 bits) */
     struct Device *TimerBase;
     UBYTE *PlanarBuf;       /* Fast RAM copy of planar rows (chip RAM reads are slow) */
-    APTR SurfMem;           /* Surface() result for the last bitmap */
-    WORD SurfBpr, SurfPad;
-    ULONG SurfFmt;
-    struct EgSurf SurfLast;
+    ULONG PatGpu, PatGen;   /* last pattern upload (PatternDraw) */
+    ULONG PatData[8];
+    UBYTE PatSize, PatFlip, PatPad[2];
+    struct {                /* Surface() results for the last two bitmaps */
+        APTR Mem;           /* (a blit's source and destination) */
+        WORD Bpr, Pad;
+        ULONG Fmt;
+        struct EgSurf Surf;
+    } SurfCache[2];
+    UBYTE SurfNext, SurfPad2[3];
     ULONG PlanarBufSize;
     BOOL ASM (*FreeCardMemDefault)(__REGA0(struct BoardInfo *), __REGA1(APTR));
 };

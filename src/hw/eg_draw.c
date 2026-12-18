@@ -184,6 +184,9 @@ static volatile ULONG *Stream(struct EgDraw *d, ULONG bytes, ULONG *gpu)
         eg_cp_idle(d->Cp);
         pos = 0;
         d->StreamGen++;
+        /* a texture bound from the stream (patterns) is overwritten now */
+        if (d->TexBase - (d->Hw->VramGpuBase + d->StreamOff) < d->StreamSize)
+            d->TexBase = 0xffffffffUL;
     }
     d->StreamPos = pos + bytes;
     *gpu = d->Hw->VramGpuBase + d->StreamOff + pos;
@@ -888,8 +891,11 @@ static BOOL Expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
             d->TexBase = EG_TEX_MONO;
             d->MonoBoundGen = d->MonoGen;
         }
-    } else
+    } else if (d->TexBase != mono) {
+        /* a pattern drawn again from the same upload keeps its binding */
         MonoTexture(d, mono, pitchBits, texW, texH);
+        d->TexBase = mono;
+    }
     Target(d, base, pitch, rows, s->Bpp, rop3);
     /* constants: C0 = fg - bg, C1 = bg, C2.x = kill threshold; kept while
      * the pens, mode and target depth stay the same (text runs) */
