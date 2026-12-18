@@ -15,7 +15,7 @@
 #include "chip.h"
 
 #ifndef EG_LAZYSYNC_DEFAULT
-#define EG_LAZYSYNC_DEFAULT 0
+#define EG_LAZYSYNC_DEFAULT 1
 #endif
 #include "eg_atom.h"
 #include "eg_post.h"
@@ -112,8 +112,8 @@ static void ParseOptions(struct EgOptions *opt, char **toolTypes)
         opt->NoPlanar = 1;
     if ((v = Option(toolTypes, "LINES=")) && Upper(v[0]) == 'N')
         opt->NoLine = 1;
-    if ((v = Option(toolTypes, "LAZYSYNC=")) && Upper(v[0]) == 'Y')
-        opt->LazySync = 1;
+    if ((v = Option(toolTypes, "LAZYSYNC=")))
+        opt->LazySync = Upper(v[0]) == 'Y';
     if ((v = Option(toolTypes, "SYNC=")) && Upper(v[0]) == 'Y')
         opt->Sync = 1;
     if ((v = Option(toolTypes, "SMALLFILL=")))

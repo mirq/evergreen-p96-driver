@@ -10,22 +10,29 @@ NULLHOOKS`): what a driver that takes no time at all would score here. Where
 the Radeon 9200 figure is near or above it, the rest of the difference is
 the OS, not the driver.
 
-| Test | 1.1 | 1.2 | 1.3 | Ceiling here | Radeon 9200 |
-|---|---:|---:|---:|---:|---:|
-| RectFill | 3307 | 5042 | 4826 | 25752 | 6411 |
-| RectFill Pattern | 2388 | 3171 | 3806 | 24979 | 6124 |
-| WritePixel | 66306 | 131981 | 132159 | | 137888 |
-| WritePixelLine8 | 8376 | 8537 | 8506 | | 9153 |
-| DrawEllipse | 5758 | 5687 | 5870 | | 6452 |
-| DrawCircle | 6700 | 6737 | 6808 | | 7602 |
-| Draw | 1829 | 3140 | 5514 | 28430 | 14126 |
-| Draw Hor/Ver | 6231 | 8233 | 8090 | 28692 | 21274 |
-| ScrollRaster X / Y | 306 / 306 | 507 / 507 | 498 / 499 | | 505 / 521 |
-| PutText | 2338 | 2899 | 3341 | 11774 | 9737 |
-| BlitBitMap | 3457 | 5155 | 5584 | 16499 | 13652 |
-| BlitBitMapRastPort | 2425 | 3421 | 3416 | 9125 | 10584 |
-| MoveWindow | 336 | 453 | 333 | | 3694 |
-| CON-Output | 360 | 450 | 454 | | 938 |
+| Test | 1.1 | 1.2 | 1.3/1.4 | 1.5 | Ceiling here | Radeon 9200 |
+|---|---:|---:|---:|---:|---:|---:|
+| RectFill | 3307 | 5042 | 4826 | 6699 | 25752 | 6411 |
+| RectFill Pattern | 2388 | 3171 | 3806 | 4860 | 24979 | 6124 |
+| WritePixel | 66306 | 131981 | 132159 | 132634 | | 137888 |
+| WritePixelLine8 | 8376 | 8537 | 8506 | 8376 | | 9153 |
+| DrawEllipse | 5758 | 5687 | 5870 | 5761 | | 6452 |
+| DrawCircle | 6700 | 6737 | 6808 | 6669 | | 7602 |
+| Draw | 1829 | 3140 | 5514 | 5766 | 28430 | 14126 |
+| Draw Hor/Ver | 6231 | 8233 | 8090 | 8322 | 28692 | 21274 |
+| ScrollRaster X / Y | 306 / 306 | 507 / 507 | 498 / 499 | 518 / 519 | | 505 / 521 |
+| PutText | 2338 | 2899 | 3341 | 3420 | 11774 | 9737 |
+| BlitBitMap | 3457 | 5155 | 5584 | 5547 | 16499 | 13652 |
+| BlitBitMapRastPort | 2425 | 3421 | 3416 | 3483 | 9125 | 10584 |
+| MoveWindow | 336 | 453 | 333 | 357 | | 3694 |
+| CON-Output | 360 | 450 | 454 | 467 | | 938 |
+
+1.5 skips rtg.library's wait right after each engine operation (the GPU
+finishes a large fill while the CPU runs on; `LAZYSYNC=NO` turns it off).
+For Text, BltBitMap and Draw the Radeon 9200 rows are out of reach here:
+the Radeon 9200's time per call minus this machine's OS time with an empty
+driver leaves 18, 12 and 36 us for the driver, less than one HD 5450 engine
+operation costs through the bridge.
 
 What P96Speed draws (`egstats RECORD` while a test runs): RectFill and the
 pattern fill average 86,000 pixels per rectangle, Draw's lines 883 pixels,

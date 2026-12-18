@@ -49,7 +49,7 @@ struct EgOptions {
     UBYTE NoPlanar;      /* PLANAR=NO: planar blits in software */
     UBYTE NoTemplate;    /* TEXT=NO: templates (text) in software */
     UBYTE NoLine;        /* LINES=NO: lines in software */
-    UBYTE LazySync;      /* LAZYSYNC=YES: skip the wait right after each hook */
+    UBYTE LazySync;      /* LAZYSYNC=NO: wait right after each hook (default: skip) */
     UBYTE Pad[1];
 };
 

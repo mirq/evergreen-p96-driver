@@ -271,7 +271,7 @@ install: deploy
 # Release archive: Install script, chip + card + library, monitor icon,
 # diagnostic tools and documentation (always the release build).
 PACKAGE_NAME := Evergreen
-PACKAGE_VERSION := 1.4
+PACKAGE_VERSION := 1.5
 PACKAGE_DIR := build/package/$(PACKAGE_NAME)
 
 package:

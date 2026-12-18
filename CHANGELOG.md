@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5 (18.12.2026)
+
+- rtg.library waits for the GPU right after every engine operation; that
+  one wait is now skipped (every other wait stays: the next graphics call,
+  ReadPixel, LockBitMap, a program's WaitBlit), so the GPU finishes while
+  the CPU runs on. P96Speed RectFill 4826 -> 6699 op/s (Radeon9200.chip
+  6411), RectFill Pattern 3806 -> 4860, ScrollRaster 518 / 519. ToolType
+  `LAZYSYNC=NO` restores the old behaviour.
+
 ## 1.4 (18.12.2026)
 
 - Fixed: 1.2 and 1.3 made 3D clients 13% slower (GLQuake demo1 through
