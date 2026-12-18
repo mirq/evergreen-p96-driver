@@ -589,7 +589,7 @@ static void Texture(struct EgDraw *d, ULONG base, ULONG pitch, ULONG h, UBYTE bp
         tex.dst_sel_w = SQ_SEL_W;
         tex.endian = SQ_ENDIAN_8IN32;
     }
-    tex.array_mode = 0;
+    tex.array_mode = 0;    /* linear aligned measured slower for copy sources */
     /* carries the texture cache invalidation */
     evergreen_set_tex_resource(info, &tex, RADEON_GEM_DOMAIN_VRAM);
     d->TexBase = base;

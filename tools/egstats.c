@@ -248,8 +248,18 @@ static void Bus(void)
             eg_cp_sync(&Board->Cp);
         }
         ReadEClock(&b);
-        printf("1000x900 fill+sync %7lu ns (%lu MB/s)\n", Ns(&a, &b, 100),
-               (unsigned long)(1800000000ULL / Ns(&a, &b, 100) * 1000 / 1000000));
+        printf("1000x900 fill+sync %7lu ns\n", Ns(&a, &b, 100));
+    }
+    {
+        /* GPU copy speed: 1000x440 within the upload area */
+        struct EgSurf big = { Board->PrivOffset + EG_PRIV_UPLOAD, 2048, 1024, 900, 2, {0} };
+        ReadEClock(&a);
+        for (i = 0; i < 100; ++i) {
+            eg_draw_copy(&Board->Draw, &big, 0, 0, &big, 8, 450, 1000, 440, 0xCC);
+            eg_cp_sync(&Board->Cp);
+        }
+        ReadEClock(&b);
+        printf("1000x440 copy+sync %7lu ns\n", Ns(&a, &b, 100));
     }
     ReleaseSemaphore(&Board->EngineLock);
     (void)sink;
