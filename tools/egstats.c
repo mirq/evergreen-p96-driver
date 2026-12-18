@@ -267,6 +267,65 @@ static void Bus(void)
 
 static void EmptyHook(void);
 
+/* RECORD: call counts and average sizes per hook while another program
+ * runs (P96Speed): assembly stubs add w*h (or the line length) and jump
+ * on to the real hook */
+ULONG RecCnt[6], RecArea[6];
+APTR RecOrig[6];
+#define REC_STUB(n, wreg, hreg) \
+    "\t.globl _RecHook" #n "\n_RecHook" #n ":\n" \
+    "\tmovem.l d0-d1,-(sp)\n\taddq.l #1,_RecCnt+" #n "*4\n" \
+    "\tmoveq #0,d0\n\tmove.w " wreg ",d0\n\tmoveq #0,d1\n\tmove.w " hreg ",d1\n" \
+    "\tmulu.l d1,d0\n\tadd.l d0,_RecArea+" #n "*4\n" \
+    "\tmovem.l (sp)+,d0-d1\n\tmove.l _RecOrig+" #n "*4,-(sp)\n\trts\n"
+__asm__(REC_STUB(0, "d2", "d3")     /* FillRect: w d2, h d3 */
+        REC_STUB(1, "d4", "d5")     /* BlitRect: w d4, h d5 */
+        REC_STUB(2, "d4", "d5")     /* BlitRectNoMaskComplete */
+        REC_STUB(3, "d2", "d3")     /* BlitTemplate */
+        REC_STUB(4, "d2", "d3")     /* BlitPattern */
+        "\t.globl _RecHook5\n_RecHook5:\n"   /* DrawLine: Length at 4(a2) */
+        "\tmove.l d0,-(sp)\n\taddq.l #1,_RecCnt+20\n\tmoveq #0,d0\n"
+        "\tmove.w 4(a2),d0\n\tadd.l d0,_RecArea+20\n\tmove.l (sp)+,d0\n"
+        "\tmove.l _RecOrig+20,-(sp)\n\trts\n");
+void RecHook0(void); void RecHook1(void); void RecHook2(void);
+void RecHook3(void); void RecHook4(void); void RecHook5(void);
+
+static void Record(ULONG secs)
+{
+    struct BoardInfo *bi = ((struct EgChipBase *)Board->Base)->BoardInfo;
+    APTR *slot[6] = { (APTR *)&bi->FillRect, (APTR *)&bi->BlitRect,
+                      (APTR *)&bi->BlitRectNoMaskComplete, (APTR *)&bi->BlitTemplate,
+                      (APTR *)&bi->BlitPattern, (APTR *)&bi->DrawLine };
+    static void (*const stub[6])(void) = { RecHook0, RecHook1, RecHook2, RecHook3,
+                                           RecHook4, RecHook5 };
+    static const char *const name[6] = { "FillRect", "BlitRect", "BlitRectNoMaskComplete",
+                                         "BlitTemplate", "BlitPattern", "DrawLine (length)" };
+    int k;
+
+    Forbid();
+    for (k = 0; k < 6; ++k) {
+        RecOrig[k] = *slot[k];
+        *slot[k] = (APTR)stub[k];
+    }
+    Permit();
+    PrintStats("before", FALSE);
+    Delay(secs * 50);
+    Forbid();
+    for (k = 0; k < 6; ++k)
+        *slot[k] = RecOrig[k];
+    Permit();
+    /* a caller may have fetched a stub address just before the restore:
+     * the stubs must stay in memory until it has gone through (a quick
+     * exit here crashed the machine during P96Speed's Text test) */
+    Delay(100);
+    for (k = 0; k < 6; ++k)
+        if (RecCnt[k])
+            printf("%-24s %7lu calls, %6lu/s, average %lu\n", name[k],
+                   (unsigned long)RecCnt[k], (unsigned long)(RecCnt[k] / secs),
+                   (unsigned long)(RecArea[k] / RecCnt[k]));
+    PrintStats("during", TRUE);
+}
+
 /* MOVEWIN: what a window move costs and which hooks it uses */
 static void MoveWin(ULONG secs)
 {
@@ -516,8 +575,8 @@ static void Dump(void)
 
 int main(void)
 {
-    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N,BUS/S,DUMP/S,STUB/S,LINES/S,MOVEWIN/S";
-    LONG args[9] = { 0 };
+    static const char tmpl[] = "RESET/S,BENCH/S,SECS/N,DEPTH/N,BUS/S,DUMP/S,STUB/S,LINES/S,MOVEWIN/S,RECORD/S";
+    LONG args[10] = { 0 };
     struct timerequest tr;
     struct RDArgs *rd = ReadArgs((CONST_STRPTR)tmpl, args, NULL);
     struct Library *chip;
@@ -544,7 +603,9 @@ int main(void)
     memset(&tr, 0, sizeof(tr));
     if (OpenDevice((CONST_STRPTR)"timer.device", UNIT_ECLOCK, (struct IORequest *)&tr, 0) == 0)
         TimerBase = tr.tr_node.io_Device;
-    if (args[8])
+    if (args[9])
+        Record(args[2] ? *(ULONG *)args[2] : 13UL);
+    else if (args[8])
         MoveWin(args[2] ? *(ULONG *)args[2] : 2UL);
     else if (args[7])
         Lines();

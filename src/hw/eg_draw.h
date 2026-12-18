@@ -47,6 +47,9 @@ struct EgDraw {
     /* lean draw (Finish): the vertex resource spans the stream area, each
      * draw moves SQ_VTX_BASE_VTX_LOC; 0 unknown / ~0 unknown */
     ULONG VtxStride, VtxGen, BaseVtx;
+    /* 1-bit rows for templates and planar blits (eg_draw_mono): one
+     * texture over the whole region, so a draw only moves the row */
+    ULONG MonoOff, MonoRows, MonoRow, MonoGen, MonoBoundGen;
     UBYTE DrawState, Pad5[3];
     /* EG_PROFILE: section times of eg_draw_fill (state, vertices,
      * finish_op, fence, commit, empty), clock set by the chip */
@@ -86,6 +89,21 @@ BOOL eg_draw_line(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
                   WORD len, WORD minor, BOOL xMajor, WORD sx, WORD sy,
                   ULONG twoS, ULONG r0, ULONG twoL, ULONG pen, UBYTE rop3);
 volatile UBYTE *eg_draw_upload(struct EgDraw *d, ULONG bytes, ULONG *gpu);
+
+/* Space for `rows` rows of `nb` bytes of 1-bit data (MSB first): in the mono
+ * region if it is set up (eg_draw_mono_region) and the rows fit, else in the
+ * stream area. Returns the CPU address of the first row, NULL if no space;
+ * m->PitchBits tells the row pitch. */
+struct EgMono {
+    ULONG Gpu, PitchBits, Row0;
+    UBYTE Region, Pad[3];
+};
+void eg_draw_mono_region(struct EgDraw *d, ULONG off, ULONG size);
+volatile ULONG *eg_draw_mono(struct EgDraw *d, ULONG nb, ULONG rows, struct EgMono *m);
+/* expand rows from eg_draw_mono: texel (tx, 0) of them lands on (x, y) */
+BOOL eg_draw_expand_mono(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
+                         WORD w, WORD h, const struct EgMono *m, WORD tx, ULONG fg,
+                         ULONG bg, BOOL transparent, UBYTE rop3);
 /* 1-bit texture (FMT_1, pitchBits per row, texW x texH texels) expanded
  * into w x h pixels at x,y: bit 1 = fg, bit 0 = bg or untouched
  * (transparent); texel (tx, ty) lands on pixel (x, y). Bytes are MSB-first

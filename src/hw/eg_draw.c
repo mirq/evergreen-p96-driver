@@ -12,6 +12,7 @@
  */
 #include "xati/xati_compat.h"
 #include "eg_draw.h"
+#include "eg_layout.h"
 #include "eg_unorm.h"
 
 #define SOLID_VS 0
@@ -21,6 +22,14 @@
 #define EXPAND_PS 2048
 #define PATTERN_PS 2560
 #define LINE_PS 3072
+
+static BOOL Expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
+                   WORD w, WORD h, ULONG mono, ULONG pitchBits, ULONG texW,
+                   ULONG texH, const ULONG tc[4], ULONG fg, ULONG bg,
+                   BOOL transparent, UBYTE rop3, UBYTE pipe);
+
+/* d->TexBase when resource 0 holds the mono region */
+#define EG_TEX_MONO 0xfffffffeUL
 #define SHADER_BYTES 2560
 
 const UBYTE eg_bitrev[256] = {
@@ -314,8 +323,8 @@ static void Shaders(struct EgDraw *d, UBYTE pipe)
     if (pipe == 1)
         evergreen_set_spi(info, 0, 0);
     else {
+        /* resource 0 is not touched by a pipe change: d->TexBase stays */
         tex_sampler_t samp;
-        d->TexBase = 0xffffffffUL;
         evergreen_set_spi(info, 0, 1);
         CLEAR(samp);
         samp.id = 0;
@@ -735,6 +744,71 @@ BOOL eg_draw_line(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
     return !d->Cp->Dead;
 }
 
+void eg_draw_mono_region(struct EgDraw *d, ULONG off, ULONG size)
+{
+    d->MonoOff = off;
+    d->MonoRows = size / EG_MONO_PITCH;
+    d->MonoRow = 0;
+    d->MonoGen++;
+}
+
+volatile ULONG *eg_draw_mono(struct EgDraw *d, ULONG nb, ULONG rows, struct EgMono *m)
+{
+    ULONG pitch;
+
+    if (!d->Ready || d->Cp->Dead || !rows)
+        return NULL;
+    if (d->MonoRows && nb <= EG_MONO_PITCH && rows <= d->MonoRows) {
+        if (d->MonoRow + rows > d->MonoRows) {
+            /* reuse: everything that read the old rows must be done */
+            eg_cp_idle(d->Cp);
+            d->MonoRow = 0;
+            d->MonoGen++;
+        }
+        m->Region = 1;
+        m->Gpu = 0;
+        m->Row0 = d->MonoRow;
+        m->PitchBits = EG_MONO_PITCH * 8;
+        d->MonoRow += rows;
+        return (volatile ULONG *)(d->Hw->Vram + d->MonoOff + m->Row0 * EG_MONO_PITCH);
+    }
+    pitch = (nb + 63) & ~63UL;                          /* 512-bit multiple */
+    if (pitch * rows > d->StreamSize / 4)
+        return NULL;
+    m->Region = 0;
+    m->Row0 = 0;
+    m->PitchBits = pitch * 8;
+    return Stream(d, pitch * rows, &m->Gpu);
+}
+
+BOOL eg_draw_expand_mono(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
+                         WORD w, WORD h, const struct EgMono *m, WORD tx, ULONG fg,
+                         ULONG bg, BOOL transparent, UBYTE rop3)
+{
+    ULONG tc[4];
+    if (!m->Region)
+        return eg_draw_expand(d, s, x, y, w, h, m->Gpu, m->PitchBits, (ULONG)tx + (UWORD)w,
+                              (ULONG)h, tx, 0, fg, bg, transparent, rop3);
+    {
+        /* the texture cache may hold these rows from before they were
+         * written (2x2 quads of the previous draw reach one row past it) */
+        RADEONInfoPtr info = Info(d);
+        ScrnInfoPtr pScrn = info;
+        BEGIN_BATCH(5);
+        PACK3(IT_SURFACE_SYNC, 4);
+        E32(TC_ACTION_ENA_bit);
+        E32(((ULONG)h * EG_MONO_PITCH + 255) >> 8);
+        E32((d->Hw->VramGpuBase + d->MonoOff + m->Row0 * EG_MONO_PITCH) >> 8);
+        E32(10);
+        END_BATCH();
+    }
+    tc[0] = I2F(tx);
+    tc[1] = I2F((LONG)m->Row0);
+    tc[2] = I2F(tx + w);
+    tc[3] = I2F((LONG)m->Row0 + h);
+    return Expand(d, s, x, y, w, h, 0, 0, 0, 0, tc, fg, bg, transparent, rop3, 3);
+}
+
 volatile UBYTE *eg_draw_upload(struct EgDraw *d, ULONG bytes, ULONG *gpu)
 {
     if (!d->Ready || d->Cp->Dead || bytes > d->StreamSize / 4)
@@ -791,7 +865,17 @@ static BOOL Expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
     if (pipe == 3)
         texW = (texW + 7) & ~7UL;
     /* the texture is CPU-written: no colour buffer flush needed here */
-    MonoTexture(d, mono, pitchBits, texW, texH);
+    if (!mono) {
+        /* the mono region: bound once per region generation (the rebind
+         * carries the texture-cache flush the reused rows need) */
+        if (d->TexBase != EG_TEX_MONO || d->MonoBoundGen != d->MonoGen) {
+            MonoTexture(d, d->Hw->VramGpuBase + d->MonoOff, EG_MONO_PITCH * 8,
+                        EG_MONO_PITCH * 8, d->MonoRows);
+            d->TexBase = EG_TEX_MONO;
+            d->MonoBoundGen = d->MonoGen;
+        }
+    } else
+        MonoTexture(d, mono, pitchBits, texW, texH);
     Target(d, base, pitch, rows, s->Bpp, rop3);
     /* constants: C0 = fg - bg, C1 = bg, C2.x = kill threshold; kept while
      * the pens, mode and target depth stay the same (text runs) */

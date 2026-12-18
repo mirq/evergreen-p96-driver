@@ -322,7 +322,7 @@ static BOOL TemplateDraw(struct BoardInfo *bi, struct EgBoard *board,
                          WORD x, WORD y, WORD w, WORD h)
 {
     ULONG lo = (ULONG)bi->MemoryBase, hi = lo + bi->MemorySize;
-    ULONG mem = (ULONG)t->Memory, off = t->XOffset, nb, pitch, band, gpu;
+    ULONG mem = (ULONG)t->Memory, off = t->XOffset, nb, pitch, band;
     struct Mono mo;
     WORD y0;
 
@@ -332,14 +332,14 @@ static BOOL TemplateDraw(struct BoardInfo *bi, struct EgBoard *board,
     mem += off >> 3;
     off &= 7;
     nb = (off + (UWORD)w + 7) >> 3;
-    pitch = (nb + 63) & ~63UL;
-    band = 65536UL / pitch;
+    band = 1024;                /* rows per upload */
     for (y0 = 0; y0 < h; y0 += (WORD)band) {
         WORD bh = (WORD)((ULONG)(h - y0) < band ? (ULONG)(h - y0) : band), r;
-        volatile ULONG *m = (volatile ULONG *)eg_draw_upload(&board->Draw,
-                                                             pitch * (ULONG)bh, &gpu);
+        struct EgMono mono;
+        volatile ULONG *m = eg_draw_mono(&board->Draw, nb, (ULONG)bh, &mono);
         if (!m)
             return FALSE;
+        pitch = mono.PitchBits >> 3;
         /* bytes as they are (the shader mirrors the bit order): long
          * copies; the 68020+ reads unaligned longs, the bytes past the row
          * land in texels outside the drawn width */
@@ -352,9 +352,8 @@ static BOOL TemplateDraw(struct BoardInfo *bi, struct EgBoard *board,
             for (i = 0; i < nl; ++i)
                 d[i] = src[i] ^ flip;
         }
-        if (!eg_draw_expand(&board->Draw, s, x, (WORD)(y + y0), w, bh, gpu, pitch * 8,
-                            off + (UWORD)w, (ULONG)bh, (WORD)off, 0, mo.Fg, mo.Bg,
-                            mo.Transparent, mo.Rop))
+        if (!eg_draw_expand_mono(&board->Draw, s, x, (WORD)(y + y0), w, bh, &mono,
+                                 (WORD)off, mo.Fg, mo.Bg, mo.Transparent, mo.Rop))
             return FALSE;
     }
     return TRUE;
@@ -578,7 +577,7 @@ static BOOL PlanarPass(struct EgBoard *board, const struct EgSurf *s,
 {
     const UBYTE *rows[8];
     UBYTE inv[8];
-    ULONG n = 0, k, nb, pitch, band, gpu;
+    ULONG n = 0, k, nb, pitch, band;
     WORD y0;
 
     for (k = 0; k < p->Depth; ++k)
@@ -592,17 +591,15 @@ static BOOL PlanarPass(struct EgBoard *board, const struct EgSurf *s,
     if (!n)
         return FALSE;
     nb = ((ULONG)p->BitOff + (UWORD)w + 7) >> 3;      /* bytes per row used */
-    pitch = (nb + 63) & ~63UL;                          /* 512-bit pitch */
-    band = 65536UL / pitch;
-    if (band > 8192)
-        band = 8192;
+    band = 1024;                                        /* rows per upload */
     for (y0 = 0; y0 < h; y0 += (WORD)band) {
         WORD bh = (WORD)((ULONG)(h - y0) < band ? (ULONG)(h - y0) : band);
-        volatile ULONG *m = (volatile ULONG *)eg_draw_upload(&board->Draw,
-                                                             pitch * (ULONG)bh, &gpu);
+        struct EgMono mono;
+        volatile ULONG *m = eg_draw_mono(&board->Draw, nb, (ULONG)bh, &mono);
         WORD y;
         if (!m)
             return FALSE;
+        pitch = mono.PitchBits >> 3;
         for (y = 0; y < bh; ++y) {
             const UBYTE *src[8];
             volatile ULONG *d = m + (ULONG)y * (pitch >> 2);
@@ -623,9 +620,8 @@ static BOOL PlanarPass(struct EgBoard *board, const struct EgSurf *s,
                 d[i >> 2] = v;
             }
         }
-        if (!eg_draw_expand(&board->Draw, s, dx, (WORD)(dy + y0), w, bh, gpu,
-                            pitch * 8, p->BitOff + (UWORD)w, (ULONG)bh,
-                            (WORD)p->BitOff, 0, fg, bg, transparent, rop3))
+        if (!eg_draw_expand_mono(&board->Draw, s, dx, (WORD)(dy + y0), w, bh, &mono,
+                                 (WORD)p->BitOff, fg, bg, transparent, rop3))
             return FALSE;
     }
     return TRUE;
@@ -850,6 +846,7 @@ BOOL EgInitAcceleration(struct BoardInfo *bi)
         eg_log(hw, "evergreen: command processor failed, no acceleration\n");
         return FALSE;
     }
+    eg_draw_mono_region(&board->Draw, priv + EG_PRIV_MONO, EG_MONO_SIZE);
     board->AccelReady = 1;
     board->AccelPending = 0;
     {

@@ -21,8 +21,11 @@
 #define EG_PRIV_CURSOR      0x00011000UL   /* 16 KB: 64x64 ARGB cursor */
 #define EG_PRIV_SHADERS     0x00020000UL   /* 64 KB shader programs */
 #define EG_PRIV_IB          0x00040000UL   /* 256 KB indirect buffers */
-#define EG_PRIV_STREAM      0x00080000UL   /* 1.5 MB vertices/constants ring */
-#define EG_STREAM_SIZE      0x00180000UL
+#define EG_PRIV_STREAM      0x00080000UL   /* 512 KB vertices/constants ring */
+#define EG_STREAM_SIZE      0x00080000UL
+#define EG_PRIV_MONO        0x00100000UL   /* 1 MB 1-bit texture rows (templates, */
+#define EG_MONO_SIZE        0x00100000UL   /* planar), 256-byte pitch, bound once */
+#define EG_MONO_PITCH       256UL
 #define EG_PRIV_UPLOAD      0x00200000UL   /* 2 MB host-data upload (templates) */
 #define EG_UPLOAD_SIZE      0x00200000UL
 
