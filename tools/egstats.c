@@ -239,6 +239,18 @@ static void Bus(void)
                n ? "+sync, new pen" : "queued, one pen",
                Ns(&a, &b, 1000), (unsigned long)((Board->Cp.Dwords - d0) / 1000));
     }
+    {
+        /* GPU fill speed: 1000x900 at 16 bits in the upload area (1.8 MB) */
+        struct EgSurf big = { Board->PrivOffset + EG_PRIV_UPLOAD, 2048, 1024, 900, 2, {0} };
+        ReadEClock(&a);
+        for (i = 0; i < 100; ++i) {
+            eg_draw_fill(&Board->Draw, &big, 0, 0, 1000, 900, i, 0xCC);
+            eg_cp_sync(&Board->Cp);
+        }
+        ReadEClock(&b);
+        printf("1000x900 fill+sync %7lu ns (%lu MB/s)\n", Ns(&a, &b, 100),
+               (unsigned long)(1800000000ULL / Ns(&a, &b, 100) * 1000 / 1000000));
+    }
     ReleaseSemaphore(&Board->EngineLock);
     (void)sink;
 }

@@ -265,7 +265,8 @@ static void Target(struct EgDraw *d, ULONG base, ULONG pitch, ULONG h,
     cb.blend_clamp = 1;
     cb.pmask = 0xf;
     cb.rop = rop3;
-    cb.array_mode = 0;
+    /* linear aligned (64-pixel pitch) renders faster than linear general */
+    cb.array_mode = (pitch & 63) ? 0 : 1;
     cb.non_disp_tiling = 1;
     evergreen_set_render_target(info, &cb, RADEON_GEM_DOMAIN_VRAM);
     d->RtBase = base;
